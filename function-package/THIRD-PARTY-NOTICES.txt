@@ -302,7 +302,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@azure/functions@4.16.5
+@azure/functions@4.17.1
 Declared license: MIT
 
 --- LICENSE ---
@@ -3283,7 +3283,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-ws@7.5.13
+ws@7.5.15
 Declared license: MIT
 
 --- LICENSE ---
