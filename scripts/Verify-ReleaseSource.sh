@@ -8,10 +8,17 @@ if [[ "$head_commit" != "$GITHUB_SHA" ]]; then
   exit 1
 fi
 
-git check-ref-format "refs/heads/$DEFAULT_BRANCH"
-encoded_branch="$(jq -nr --arg branch "$DEFAULT_BRANCH" '$branch | @uri')"
+current_default_branch="$(gh api "repos/$GITHUB_REPOSITORY" |
+  jq -er '.default_branch | select(type == "string" and length > 0)')"
+git check-ref-format "refs/heads/$current_default_branch"
+if [[ "$current_default_branch" != "$DEFAULT_BRANCH" ]]; then
+  echo 'The default branch name changed after the workflow was dispatched.' >&2
+  exit 1
+fi
+
+encoded_branch="$(jq -nr --arg branch "$current_default_branch" '$branch | @uri')"
 gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$encoded_branch" |
-  jq -e --arg ref "refs/heads/$DEFAULT_BRANCH" --arg sha "$GITHUB_SHA" \
+  jq -e --arg ref "refs/heads/$current_default_branch" --arg sha "$GITHUB_SHA" \
     '.ref == $ref and .object.type == "commit" and .object.sha == $sha' >/dev/null ||
   { echo 'Release artifacts require the current default-branch revision.' >&2; exit 1; }
 
