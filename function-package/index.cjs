@@ -937,7 +937,7 @@ var require_azure_functions = __commonJS({
         "./src/constants.ts"(__unused_webpack_module, exports3) {
           Object.defineProperty(exports3, "__esModule", { value: true });
           exports3.returnBindingKey = exports3.version = void 0;
-          exports3.version = "4.16.5";
+          exports3.version = "4.17.1";
           exports3.returnBindingKey = "$return";
         },
         /***/
@@ -2822,7 +2822,7 @@ var require_azure_functions = __commonJS({
         /***/
         "./src/index.ts"(__unused_webpack_module, exports3, __webpack_require__2) {
           Object.defineProperty(exports3, "__esModule", { value: true });
-          exports3.MySqlChangeOperation = exports3.SqlChangeOperation = exports3.CosmosDBv4ChangeFeedMode = exports3.CosmosDBChangeFeedMode = exports3.arg = exports3.McpContent = exports3.Disposable = exports3.trigger = exports3.output = exports3.PromptInvocationContext = exports3.McpToolResponse = exports3.McpTextContent = exports3.McpResourceLinkContent = exports3.McpResourceContent = exports3.McpImageContent = exports3.McpContentBlock = exports3.McpAudioContent = exports3.promptArg = exports3.InvocationContext = exports3.input = exports3.HttpResponse = exports3.HttpRequest = exports3.PreInvocationContext = exports3.PostInvocationContext = exports3.LogHookContext = exports3.InvocationHookContext = exports3.HookContext = exports3.AppTerminateContext = exports3.AppStartContext = exports3.app = void 0;
+          exports3.MySqlChangeOperation = exports3.SqlChangeOperation = exports3.CosmosDBv4ChangeFeedMode = exports3.CosmosDBChangeFeedMode = exports3.Cardinality = exports3.DeliveryMode = exports3.arg = exports3.McpContent = exports3.Disposable = exports3.trigger = exports3.output = exports3.PromptInvocationContext = exports3.McpToolResponse = exports3.McpTextContent = exports3.McpResourceLinkContent = exports3.McpResourceContent = exports3.McpImageContent = exports3.McpContentBlock = exports3.McpAudioContent = exports3.promptArg = exports3.InvocationContext = exports3.input = exports3.HttpResponse = exports3.HttpRequest = exports3.PreInvocationContext = exports3.PostInvocationContext = exports3.LogHookContext = exports3.InvocationHookContext = exports3.HookContext = exports3.AppTerminateContext = exports3.AppStartContext = exports3.app = void 0;
           exports3.app = __webpack_require__2(
             /*! ./app */
             "./src/app.ts"
@@ -2969,6 +2969,16 @@ var require_azure_functions = __commonJS({
           Object.defineProperty(exports3, "arg", { enumerable: true, get: function() {
             return toolProperties_1.arg;
           } });
+          var DeliveryMode;
+          (function(DeliveryMode2) {
+            DeliveryMode2["Webhook"] = "Webhook";
+            DeliveryMode2["Poll"] = "Poll";
+          })(DeliveryMode = exports3.DeliveryMode || (exports3.DeliveryMode = {}));
+          var Cardinality;
+          (function(Cardinality2) {
+            Cardinality2["One"] = "one";
+            Cardinality2["Many"] = "many";
+          })(Cardinality = exports3.Cardinality || (exports3.Cardinality = {}));
           var CosmosDBChangeFeedMode;
           (function(CosmosDBChangeFeedMode2) {
             CosmosDBChangeFeedMode2["LatestVersion"] = "LatestVersion";
@@ -3493,7 +3503,14 @@ var require_azure_functions = __commonJS({
           }
           exports3.mcpPrompt = mcpPrompt;
           function connectorTrigger(options) {
-            return addTriggerBindingName(Object.assign(Object.assign({}, options), { type: "connectorTrigger" }));
+            var _a, _b;
+            if (options.deliveryMode === "Poll") {
+              const missingOptions = ["connection", "triggerConfigName"].filter((key) => options[key] === void 0 || options[key] === null);
+              if (missingOptions.length > 0) {
+                throw new Error(`The following options are required for Poll delivery mode: ${missingOptions.join(", ")}`);
+              }
+            }
+            return addTriggerBindingName(Object.assign(Object.assign({}, options), { deliveryMode: (_a = options.deliveryMode) !== null && _a !== void 0 ? _a : "Webhook", cardinality: (_b = options.cardinality) !== null && _b !== void 0 ? _b : "one", type: "connectorTrigger" }));
           }
           exports3.connectorTrigger = connectorTrigger;
           function generic(options) {
@@ -122825,6 +122842,27 @@ var require_buffer_util = __commonJS({
       if (offset < totalLength) return target.slice(0, offset);
       return target;
     }
+    function concatSlow(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) {
+        const buf = list[0];
+        if (buf.length === buf.buffer.byteLength) return buf;
+        const target2 = Buffer.allocUnsafeSlow(buf.length);
+        target2.set(buf);
+        return target2;
+      }
+      const target = Buffer.allocUnsafeSlow(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return target.slice(0, offset);
+      }
+      return target;
+    }
     function _mask(source, mask, output, offset, length) {
       for (let i = 0; i < length; i++) {
         output[offset + i] = source[i] ^ mask[i & 3];
@@ -122861,6 +122899,7 @@ var require_buffer_util = __commonJS({
       const bu = bufferUtil.BufferUtil || bufferUtil;
       module2.exports = {
         concat: concat2,
+        concatSlow,
         mask(source, mask, output, offset, length) {
           if (length < 48) _mask(source, mask, output, offset, length);
           else bu.mask(source, mask, output, offset, length);
@@ -122875,6 +122914,7 @@ var require_buffer_util = __commonJS({
     } catch (e) {
       module2.exports = {
         concat: concat2,
+        concatSlow,
         mask: _mask,
         toArrayBuffer,
         toBuffer,
@@ -123226,10 +123266,8 @@ var require_permessage_deflate = __commonJS({
             callback(err);
             return;
           }
-          const data2 = bufferUtil.concat(
-            this._inflate[kBuffers],
-            this._inflate[kTotalLength]
-          );
+          const concat2 = fin ? bufferUtil.concat : bufferUtil.concatSlow;
+          const data2 = concat2(this._inflate[kBuffers], this._inflate[kTotalLength]);
           if (this._inflate._readableState.endEmitted) {
             this._inflate.close();
             this._inflate = null;
@@ -123424,6 +123462,7 @@ var require_receiver = __commonJS({
         this._numFragments = 0;
         this._fragments = [];
         this._state = GET_INFO;
+        this._errored = false;
         this._loop = false;
       }
       /**
@@ -123435,8 +123474,12 @@ var require_receiver = __commonJS({
        * @private
        */
       _write(chunk, encoding, cb) {
-        if (this._opcode === 8 && this._state == GET_INFO) return cb();
+        if (this._errored || this._opcode === 8 && this._state === GET_INFO) {
+          cb();
+          return;
+        }
         if (this._maxBufferedChunks > 0 && this._buffers.length >= this._maxBufferedChunks) {
+          this._errored = true;
           return cb(
             error(
               RangeError,
@@ -123460,13 +123503,31 @@ var require_receiver = __commonJS({
        */
       consume(n) {
         this._bufferedBytes -= n;
-        if (n === this._buffers[0].length) return this._buffers.shift();
+        if (n === this._buffers[0].length) {
+          const buf = this._buffers.shift();
+          if (!this._fin && !this._compressed && this._state === GET_DATA && buf.length !== buf.buffer.byteLength) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(buf);
+            return dst2;
+          }
+          return buf;
+        }
         if (n < this._buffers[0].length) {
           const buf = this._buffers[0];
           this._buffers[0] = buf.slice(n);
+          if (!this._fin && !this._compressed && this._state === GET_DATA) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(new Uint8Array(buf.buffer, buf.byteOffset, n));
+            return dst2;
+          }
           return buf.slice(0, n);
         }
-        const dst = Buffer.allocUnsafe(n);
+        let dst;
+        if (!this._fin && !this._compressed && this._state === GET_DATA) {
+          dst = Buffer.allocUnsafeSlow(n);
+        } else {
+          dst = Buffer.allocUnsafe(n);
+        }
         do {
           const buf = this._buffers[0];
           const offset = dst.length - n;
@@ -123526,6 +123587,7 @@ var require_receiver = __commonJS({
         }
         const buf = this.consume(2);
         if ((buf[0] & 48) !== 0) {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123537,6 +123599,7 @@ var require_receiver = __commonJS({
         }
         const compressed = (buf[0] & 64) === 64;
         if (compressed && !this._extensions[PerMessageDeflate.extensionName]) {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123551,6 +123614,7 @@ var require_receiver = __commonJS({
         this._payloadLength = buf[1] & 127;
         if (this._opcode === 0) {
           if (compressed) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123561,6 +123625,7 @@ var require_receiver = __commonJS({
             );
           }
           if (!this._fragmented) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123573,6 +123638,7 @@ var require_receiver = __commonJS({
           this._opcode = this._fragmented;
         } else if (this._opcode === 1 || this._opcode === 2) {
           if (this._fragmented) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123585,6 +123651,7 @@ var require_receiver = __commonJS({
           this._compressed = compressed;
         } else if (this._opcode > 7 && this._opcode < 11) {
           if (!this._fin) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123595,6 +123662,7 @@ var require_receiver = __commonJS({
             );
           }
           if (compressed) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123605,6 +123673,7 @@ var require_receiver = __commonJS({
             );
           }
           if (this._payloadLength > 125) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123615,6 +123684,7 @@ var require_receiver = __commonJS({
             );
           }
         } else {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123628,6 +123698,7 @@ var require_receiver = __commonJS({
         this._masked = (buf[1] & 128) === 128;
         if (this._isServer) {
           if (!this._masked) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123638,6 +123709,7 @@ var require_receiver = __commonJS({
             );
           }
         } else if (this._masked) {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123679,6 +123751,7 @@ var require_receiver = __commonJS({
         const buf = this.consume(8);
         const num = buf.readUInt32BE(0);
         if (num > Math.pow(2, 53 - 32) - 1) {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123701,6 +123774,7 @@ var require_receiver = __commonJS({
         if (this._payloadLength && this._opcode < 8) {
           this._totalPayloadLength += this._payloadLength;
           if (this._totalPayloadLength > this._maxPayload && this._maxPayload > 0) {
+            this._errored = true;
             this._loop = false;
             return error(
               RangeError,
@@ -123746,6 +123820,7 @@ var require_receiver = __commonJS({
         }
         if (this._opcode > 7) return this.controlMessage(data);
         if (this._maxFragments > 0 && ++this._numFragments > this._maxFragments) {
+          this._errored = true;
           this._loop = false;
           return error(
             RangeError,
@@ -123780,6 +123855,7 @@ var require_receiver = __commonJS({
           if (buf.length) {
             this._messageLength += buf.length;
             if (this._messageLength > this._maxPayload && this._maxPayload > 0) {
+              this._errored = true;
               return cb(
                 error(
                   RangeError,
@@ -123825,6 +123901,7 @@ var require_receiver = __commonJS({
           } else {
             const buf = concat2(fragments, messageLength);
             if (!isValidUTF8(buf)) {
+              this._errored = true;
               this._loop = false;
               return error(
                 Error,
@@ -123853,6 +123930,7 @@ var require_receiver = __commonJS({
             this.emit("conclude", 1005, "");
             this.end();
           } else if (data.length === 1) {
+            this._errored = true;
             return error(
               RangeError,
               "invalid payload length 1",
@@ -123863,6 +123941,7 @@ var require_receiver = __commonJS({
           } else {
             const code = data.readUInt16BE(0);
             if (!isValidStatusCode(code)) {
+              this._errored = true;
               return error(
                 RangeError,
                 `invalid status code ${code}`,
@@ -123873,6 +123952,7 @@ var require_receiver = __commonJS({
             }
             const buf = data.slice(2);
             if (!isValidUTF8(buf)) {
+              this._errored = true;
               return error(
                 Error,
                 "invalid UTF-8 sequence",
@@ -124754,10 +124834,13 @@ var require_websocket = __commonJS({
             options = protocols;
             protocols = void 0;
           }
-          initAsClient(this, address, protocols, options);
+          options = initAsClient(this, address, protocols, options);
         } else {
           this._isServer = true;
         }
+        this._autoPongComplete = () => autoPongComplete(this);
+        this._pendingAutoPongs = 0;
+        this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
       }
       /**
        * This deviates from the WHATWG interface since ws doesn't support the
@@ -125131,6 +125214,7 @@ var require_websocket = __commonJS({
         maxBufferedChunks: 256 * 1024,
         maxFragments: 16 * 1024,
         maxPayload: 100 * 1024 * 1024,
+        maxPendingAutoPongs: 60,
         perMessageDeflate: true,
         followRedirects: false,
         maxRedirects: 10,
@@ -125344,6 +125428,7 @@ var require_websocket = __commonJS({
           opts.maxFragments
         );
       });
+      return opts;
     }
     function emitErrorAndClose(websocket, err) {
       websocket._readyState = WebSocket.CLOSING;
@@ -125422,8 +125507,18 @@ var require_websocket = __commonJS({
     }
     function receiverOnPing(data) {
       const websocket = this[kWebSocket];
-      websocket.pong(data, !websocket._isServer, NOOP);
+      if (websocket.readyState === WebSocket.OPEN) {
+        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
+          websocket.terminate();
+        } else {
+          websocket._pendingAutoPongs++;
+          websocket.pong(data, !websocket._isServer, websocket._autoPongComplete);
+        }
+      }
       websocket.emit("ping", data);
+    }
+    function autoPongComplete(websocket) {
+      websocket._pendingAutoPongs--;
     }
     function receiverOnPong(data) {
       this[kWebSocket].emit("pong", data);
@@ -125624,6 +125719,8 @@ var require_websocket_server = __commonJS({
        *     fragments
        * @param {Number} [options.maxPayload=104857600] The maximum allowed message
        *     size
+       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
+       *     pending automatic pongs
        * @param {Boolean} [options.noServer=false] Enable no server mode
        * @param {String} [options.path] Accept only connections matching this path
        * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
@@ -125640,6 +125737,7 @@ var require_websocket_server = __commonJS({
           maxBufferedChunks: 256 * 1024,
           maxFragments: 16 * 1024,
           maxPayload: 100 * 1024 * 1024,
+          maxPendingAutoPongs: 60,
           perMessageDeflate: false,
           handleProtocols: null,
           clientTracking: true,
@@ -125832,7 +125930,7 @@ var require_websocket_server = __commonJS({
           "Connection: Upgrade",
           `Sec-WebSocket-Accept: ${digest}`
         ];
-        const ws = new WebSocket(null);
+        const ws = new WebSocket(null, void 0, this.options);
         let protocol = req.headers["sec-websocket-protocol"];
         if (protocol) {
           protocol = protocol.split(",").map(trim);
