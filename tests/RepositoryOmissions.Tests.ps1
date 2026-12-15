@@ -10,8 +10,10 @@ BeforeAll {
         [void] [IO.Directory]::CreateDirectory($scriptsRoot)
         [void] [IO.Directory]::CreateDirectory($testsRoot)
         [void] [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'src'))
-        Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts/Test-Repository.ps1') `
-            -Destination (Join-Path $scriptsRoot 'Test-Repository.ps1')
+        Copy-Item -LiteralPath (Join-Path $repositoryRoot 'toolchain.lock.json') -Destination $fixtureRoot
+        foreach ($file in @('Test-Repository.ps1', 'Toolchain.Requirements.psm1')) {
+            Copy-Item -LiteralPath (Join-Path $repositoryRoot "scripts/$file") -Destination $scriptsRoot
+        }
         [IO.File]::WriteAllText((Join-Path $testsRoot 'Fixture.Tests.ps1'), $Tests)
 
         # Run real Pester in a separate process. The first subsequent npm call
