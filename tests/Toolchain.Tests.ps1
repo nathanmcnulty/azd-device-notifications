@@ -4,6 +4,20 @@ BeforeAll {
 }
 
 Describe 'Pinned toolchain selections' {
+    It 'requires PowerShell 7.6 on every owned PowerShell entry point' {
+        $entryPoints = @(Get-ChildItem -LiteralPath (Join-Path $script:RepositoryRoot 'scripts') -Filter '*.ps1' -File)
+        $entryPoints.Count | Should -BeGreaterThan 0
+        foreach ($entryPoint in $entryPoints) {
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                $entryPoint.FullName, [ref]$tokens, [ref]$errors
+            )
+            $errors.Count | Should -Be 0
+            $ast.ScriptRequirements.RequiredPSVersion | Should -Be ([version]'7.6') -Because $entryPoint.Name
+        }
+    }
+
     It 'records the exact validation and Graph module versions with package integrity metadata' {
         $script:Toolchain.schemaVersion | Should -Be 1
         $script:Toolchain.validation.testedPowerShellVersion | Should -Be '7.6.6'
