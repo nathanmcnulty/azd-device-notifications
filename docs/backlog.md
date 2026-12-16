@@ -189,7 +189,7 @@ Review DEVICE-004 against the current repository state. Its status or authorizat
 - **Claim owner:** Codex portfolio coordinator
 - **Claim worktree:** codex/device-follow-redirects-patch
 - **Claim base revision:** `5995f33e1fd87700b609ca641f9d27fa85b59a09`
-- **Claim started:** 11/06/2026 00&colon;16&colon;44
+- **Claim started:** 2026-11-06T09&colon;16&colon;44.368192+00&colon;00
 
 **Problem:**
 
@@ -352,6 +352,7 @@ Owned scripts require PowerShell 7.6, while the immutable deployment-validation 
 
 - 2026-10-18&colon; Starting from baseline PR &num;43 head 95c02828b56dc0c18dd6f177a6a0bc0de77e5391, canonical synchronization adopted deployment-validation 2.0.0 at merged Reference commit 2b2e784ba11822272c0e4b8389976f95afafa9b9. All five locked files across both components pass drift/hash checks. Only the validation manifest version and runtime floor changed; the engine and schema hashes are unchanged. Independent source/provenance review passed.
 - Full maintained validation passed on PowerShell 7.6.6/Pester 6.2.0&colon; 108 Pester tests and 116 Node tests with zero omissions, parser/analyzer, typecheck/build, reproducible bundle, zero production audit vulnerabilities, real Bicep 0.46.1 compilation/snapshot cases, metadata/documentation and whitespace gates. The official compiler digest was verified and selected through process-local CLI configuration; unmocked CLI calls were restricted to offline Bicep commands. An earlier run exposed the installed 0.42.1 compiler mismatch, and a private adapter initially rejected the required snapshot command; neither required repository changes or test weakening.
+- 2026-12-16&colon; Replayed the adoption on protected main after the authoring baseline merged. All deployment-validation files match the GitHub-verified signed component/deployment-validation/v2.0.0 tag at bb4d9a26a093d6ee16b3b19f73619a70aecb3592. The version and file hashes remain identical to the earlier source review.
 - This is a dependent source-adoption draft. DEVICE-002 and issues &num;42/Reference &num;98 retain native/runtime/delivery gates. The central registry still describes default-branch 1.1.1 adoption and needs reconciliation when this draft is integrated. No Azure operation, authentication, message, grant, global CLI context change, component release or merge occurred.
 
 **Review and authorization note:**
