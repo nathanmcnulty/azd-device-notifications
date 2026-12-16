@@ -3101,7 +3101,7 @@ THE SOFTWARE.
 MIT. Copyright (C) [Feross Aboukhadijeh](http://feross.org)
 
 ================================================================================
-semver@7.8.5
+semver@7.8.6
 Declared license: ISC
 
 --- LICENSE ---
