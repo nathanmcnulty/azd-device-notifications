@@ -171,7 +171,11 @@ If a delivery result has `AmbiguousDeliveryOutcome` or `OperatorReviewRequired`,
 
 ## Release evidence
 
-The manually dispatched **Build release artifacts** workflow runs the complete offline repository validation and creates a deterministic Function ZIP, `SHA256SUMS`, an SPDX 2.3 JSON SBOM, and GitHub build-provenance attestations. Its optional publishing job is protected by the `release` GitHub environment and creates prereleases only.
+The manually dispatched **Build release artifacts** workflow runs the complete offline repository validation. Dispatch from the current default branch with the default `publish: false` to build the Function ZIP, `SHA256SUMS`, and SPDX 2.3 SBOM for inspection.
+
+For a future release, select a pre-existing signed annotated version tag as the dispatch ref and supply that exact name as `version`. The tag must point directly to the current default-branch commit. Confirm the authorized signer and the active ruleset that blocks version tag updates and deletions before dispatch. The workflow requires GitHub's protected-ref signal and verification of the signed tag object, then matches the object and commit to the checkout. It adds an archive of that exact commit and verifies provenance for all four assets against the release workflow, tag ref, and commit. Historical `v1.0.0` remains available under its original tag.
+
+With `publish: true`, the existing `release` environment must admit the selected version tag and grant its required reviewer approval. In an environment restricted to protected branches, use selected deployment branches and tags and add the approved version tags as **tag** rules while retaining required reviewers and other controls. After approval, the workflow verifies the downloaded assets and rechecks the original tag object and default-branch revision before publishing.
 
 Stable release generation is fail-closed while `.release/readiness.json` records outstanding evidence. Do not approve a stable release merely because synthetic dispatch succeeded: retain proof that the approved Teams app was installed in personal scope, the bot received its installation activity, and the intended user received the personal `[TEST]` messages. App approval and installation remain explicit administrator-owned prerequisites and are never automated by the release workflow.
 

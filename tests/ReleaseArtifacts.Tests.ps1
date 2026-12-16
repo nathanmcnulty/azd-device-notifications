@@ -52,17 +52,17 @@ Describe 'Release artifact generation' {
 }
 
 Describe 'Release publication workflow' {
-    It 'creates an exact tag before publishing and never asks release creation to create it' {
+    It 'requires a pre-existing verified tag and retains the release environment gate' {
         $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot '.github/workflows/release.yml') -Raw
-        # Match the complete continued bash command line across CRLF/LF files without
-        # relaxing the method or the required continuation marker.
-        $workflow | Should -Match '(?m)^[\t ]+--method[\t ]+POST[\t ]*\\[\t ]*(?:\r?$)'
-        $workflow | Should -Match '-f ref="refs/tags/\$VERSION"'
-        $workflow | Should -Match 'HTTP 422'
+        $verifySource = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot 'scripts/Verify-ReleaseSource.sh') -Raw
+        $workflow | Should -Match 'environment: release'
+        $workflow | Should -Match 'EXPECTED_TAG_SHA: \$\{\{ needs\.build\.outputs\.tag_sha \}\}'
         $workflow | Should -Match '--verify-tag'
         $workflow | Should -Match 'release_args\+=\(--prerelease\)'
         $workflow | Should -Match 'release_args\+=\(--latest\)'
-        $workflow | Should -Not -Match 'Only prerelease versions may be published'
-        $workflow | Should -Not -Match '--target'
+        $workflow | Should -Not -Match '--target|--method\s+POST'
+        $verifySource | Should -Match '\.verification\.verified == true'
+        $verifySource | Should -Match '\.object\.type == "tag"'
+        $verifySource | Should -Not -Match '--method\s+POST'
     }
 }
