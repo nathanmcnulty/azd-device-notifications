@@ -4,7 +4,7 @@ Deployment is intentionally phased. The first `azd up` creates and validates the
 
 ## 1. Prepare the administrator session
 
-Install Azure CLI, Azure Developer CLI 1.23 or later, and PowerShell 7. Provisioning uses Bicep CLI 0.46.1; install and verify it with `az bicep install --version v0.46.1` and `az bicep version`. `azd` selects its own Bicep compiler, so before an `azd` command that compiles infrastructure, set `AZD_BICEP_TOOL_PATH` in the current PowerShell process to the absolute path of the selected Bicep 0.46.1 binary and verify that binary's version:
+Install Azure CLI, Azure Developer CLI 1.23 or later, and PowerShell 7.6 or later. Provisioning uses Bicep CLI 0.46.1; install and verify it with `az bicep install --version v0.46.1` and `az bicep version`. `azd` selects its own Bicep compiler, so before an `azd` command that compiles infrastructure, set `AZD_BICEP_TOOL_PATH` in the current PowerShell process to the absolute path of the selected Bicep 0.46.1 binary and verify that binary's version:
 
 ```powershell
 $env:AZD_BICEP_TOOL_PATH = '<absolute-path-to-bicep-0.46.1>'

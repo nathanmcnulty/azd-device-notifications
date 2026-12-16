@@ -1,3 +1,5 @@
+#Requires -Version 7.6
+
 [CmdletBinding()]
 param()
 
@@ -93,6 +95,7 @@ if ($invokePesterCommand.Module.Version -ne $requiredPesterVersion) {
 
 Import-Module (Join-Path $PSScriptRoot 'Toolchain.Requirements.psm1') -Force
 Import-AzdGraphAuthenticationModule
+Write-Host "Validating with PowerShell $($PSVersionTable.PSVersion) and Pester $($invokePesterCommand.Module.Version)."
 Set-StrictMode -Off
 try {
     $testResult = Invoke-Pester -Path (Join-Path $repositoryRoot 'tests') -Output Detailed -PassThru
@@ -100,8 +103,11 @@ try {
 finally {
     Set-StrictMode -Version Latest
 }
-if ($testResult.FailedCount -gt 0) {
-    throw "$($testResult.FailedCount) repository test(s) failed."
+if ($null -eq $testResult -or $testResult.TotalCount -le 0 -or $testResult.Result -ne 'Passed' -or
+    $testResult.PassedCount -ne $testResult.TotalCount -or $testResult.FailedCount -ne 0 -or
+    $testResult.SkippedCount -ne 0 -or $testResult.NotRunCount -ne 0 -or
+    @($testResult.FailedBlocks).Count -gt 0 -or @($testResult.FailedContainers).Count -gt 0) {
+    throw 'Repository validation requires a nonempty Pester suite with every test passed.'
 }
 
 $sourceRoot = Join-Path $repositoryRoot 'src'
