@@ -41,7 +41,7 @@ authentication, Azure or Graph reads, the unauthenticated endpoint probe, or
 synthetic delivery.
 
 The validation engine is vendored from reviewed Reference commit
-`2b2e784ba11822272c0e4b8389976f95afafa9b9` as deployment-validation 2.0.0.
+`bb4d9a26a093d6ee16b3b19f73619a70aecb3592` as deployment-validation 2.0.0.
 It requires PowerShell 7.6 or newer. The lock records every file hash; validation
 does not fetch code from Reference at runtime. This adoption changes the module
 version and runtime floor only; the engine implementation and report schema are
