@@ -77,6 +77,114 @@ Describe 'Deployment validation adapter' {
         }
     }
 
+    It 'gates delivery and proof on actual Graph role validation (<failureCode>)' -ForEach @(
+        @{ failureCode = 'identity.graphRoleQueryFailed'; assignment = 'denied' }
+        @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'missing' }
+        @{ failureCode = ''; assignment = 'authorized' }
+    ) {
+        InModuleScope Deployment.Validation -Parameters @{ failureCode = $failureCode; assignment = $assignment } {
+            $priorEnvironment = @{}
+            foreach ($entry in @{
+                DEVICE_NOTIFICATION_COLLECTION_ENABLED = 'false'
+                AZURE_SUBSCRIPTION_ID = '11111111-1111-4111-8111-111111111111'
+                AZURE_FUNCTION_APP_URL = 'https://notification-test.invalid'
+                AZURE_FUNCTION_APP_NAME = 'notification-test'
+                AZURE_WORKLOAD_CLIENT_ID = '22222222-2222-4222-8222-222222222222'
+                DEVICE_NOTIFICATION_ROUTING_JSON = '{}'
+                ENTRA_POLL_SCHEDULE = '0 */5 * * * *'
+                INTUNE_POLL_SCHEDULE = '30 */15 * * * *'
+                ENROLLMENT_LOOKBACK_HOURS = '0'
+                ENTRA_AUDIT_OVERLAP_MINUTES = '15'
+            }.GetEnumerator()) {
+                $priorEnvironment[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key)
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+            try {
+                $roles = @(
+                    @{ value = 'AuditLog.Read.All'; id = 'audit'; allowedMemberTypes = @('Application') }
+                    @{ value = 'DeviceManagementManagedDevices.Read.All'; id = 'devices'; allowedMemberTypes = @('Application') }
+                    @{ value = 'User.ReadBasic.All'; id = 'users'; allowedMemberTypes = @('Application') }
+                    @{ value = 'GroupMember.Read.All'; id = 'groups'; allowedMemberTypes = @('Application') }
+                )
+                Mock Initialize-DeviceNotificationValidationContext {}
+                Mock Get-DeviceNotificationValidationConfiguration {
+                    @{ UsesTeamsDm = $false; EnabledRouteCount = 1; Routing = @{ monitoredGroupIds = @() } }
+                }
+                Mock Invoke-GraphJson {
+                    if ($Uri -like '*/appRoleAssignments?*') {
+                        if ($assignment -eq 'denied') { throw 'Simulated Graph authorization denial' }
+                        $assigned = @(@{ appRoleId = 'audit' })
+                        if ($assignment -eq 'authorized') { $assigned += @{ appRoleId = 'devices' } }
+                        return @{ value = $assigned }
+                    }
+                    @{ value = @(@{ appRoles = $roles }) }
+                }
+                Mock Import-Module {}
+                Mock Get-AzdEnvironmentValue {}
+                Mock Assert-AzdTenantContext {}
+                Mock Get-AzdFunctionTarget {}
+                Mock Get-NotificationConfiguration {
+                    @{ Routing = [pscustomobject]@{ events = [pscustomobject]@{
+                        deviceRegistered = @{ user = @() }
+                        deviceEnrolled = @{ user = @() }
+                        deviceNoncompliant = @{ user = @() }
+                    } } }
+                }
+                Mock Get-NotificationDeliveryFingerprint { 'inert-proof-fingerprint' }
+                Mock Set-AzdEnvironmentValue {}
+                Mock az {
+                    $global:LASTEXITCODE = 0
+                    switch -Wildcard ($args -join ' ') {
+                        '*properties.state*' { 'Running' }
+                        '*resource list*' { '0' }
+                        '*properties.allow*' { 'false' }
+                        '*appsettings list*' { 'false' }
+                        '*keys list*' { '{"functionKeys":{"default":"inert-test-key"}}' }
+                        default { throw 'Unexpected Azure CLI invocation' }
+                    }
+                }
+                Mock Invoke-WebRequest {
+                    if ($Uri -ne 'https://notification-test.invalid/api/test-notification-delivery') {
+                        throw 'Unexpected HTTP invocation'
+                    }
+                    @{ StatusCode = 200; Content = '{"success":true}' }
+                }
+
+                $definitions = @(Get-ProjectValidationDefinition -DeliveryParameters @{
+                    EventType = @('deviceRegistered', 'deviceEnrolled', 'deviceNoncompliant')
+                })
+                $results = @(Invoke-AzdValidationSet -Definitions $definitions -AllowSyntheticDelivery)
+                $graph = $results | Where-Object id -eq 'identity.graph-app-roles'
+                $delivery = $results | Where-Object id -eq 'delivery.synthetic-notification'
+                ($results | Where-Object id -eq 'runtime.collection-readiness').status | Should -Be 'warning'
+                Should -Invoke Invoke-GraphJson -Times 2 -Exactly
+                if ($failureCode) {
+                    $graph.status | Should -Be 'fail'
+                    $graph.actual.failureCode | Should -Be $failureCode
+                    Should -Invoke Get-AzdFunctionTarget -Times 0 -Exactly -ErrorAction Continue
+                    Should -Invoke Invoke-WebRequest -Times 0 -Exactly -ErrorAction Continue
+                    Should -Invoke Set-AzdEnvironmentValue -Times 0 -Exactly -ErrorAction Continue
+                    $delivery.status | Should -Be 'skipped'
+                    $delivery.summary | Should -Match 'identity\.graph-app-roles'
+                } else {
+                    $graph.status | Should -Be 'pass'
+                    $delivery.status | Should -Be 'pass'
+                    Should -Invoke Get-AzdFunctionTarget -Times 1 -Exactly
+                    Should -Invoke Invoke-WebRequest -Times 3 -Exactly
+                    Should -Invoke Set-AzdEnvironmentValue -Times 3 -Exactly
+                    Should -Invoke Set-AzdEnvironmentValue -Times 1 -Exactly -ParameterFilter {
+                        $Name -eq 'DEVICE_NOTIFICATION_DELIVERY_TESTED' -and $Value -eq 'true'
+                    }
+                }
+            }
+            finally {
+                foreach ($entry in $priorEnvironment.GetEnumerator()) {
+                    [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+                }
+            }
+        }
+    }
+
     It 'accepts only authentication-specific Bot rejections as proof' {
         InModuleScope Deployment.Validation {
             Mock Initialize-DeviceNotificationValidationContext
@@ -120,7 +228,7 @@ Describe 'Deployment validation adapter' {
             $results = @(Invoke-AzdValidationSet -Definitions $definitions)
 
             ($results | Where-Object id -eq 'configuration.bot-endpoint').status | Should -Be 'pass'
-            ($results | Where-Object id -eq 'security.bot-rejects-unauthenticated').status | Should -Be 'skipped'
+            ($results | Where-Object id -eq 'security.bot-rejects-unauthenticated').status | Should -Be 'info'
             Should -Invoke Invoke-WebRequest -Times 0 -Exactly
         }
     }

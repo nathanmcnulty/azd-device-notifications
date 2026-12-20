@@ -71,19 +71,120 @@ if ($AllowUntestedDestination -and ($env:AZD_NON_INTERACTIVE -ne 'true' -and $en
     throw 'Untested destination override was not confirmed.'
 }
 
-if ($PSCmdlet.ShouldProcess($env:AZURE_FUNCTION_APP_NAME, 'Enable device notification collection')) {
-    & az functionapp config appsettings set --subscription $env:AZURE_SUBSCRIPTION_ID --resource-group $env:AZURE_RESOURCE_GROUP `
-        --name $env:AZURE_FUNCTION_APP_NAME --settings DEVICE_NOTIFICATION_COLLECTION_ENABLED=true --only-show-errors | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to enable collection on the Function App.' }
-    $actual = & az functionapp config appsettings list --subscription $env:AZURE_SUBSCRIPTION_ID --resource-group $env:AZURE_RESOURCE_GROUP `
-        --name $env:AZURE_FUNCTION_APP_NAME --query "[?name=='DEVICE_NOTIFICATION_COLLECTION_ENABLED'].value | [0]" -o tsv
-    if ($LASTEXITCODE -ne 0 -or $actual -ne 'true') { throw 'Collection enablement could not be verified.' }
-    try { Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_COLLECTION_ENABLED' 'true' }
-    catch {
-        & az functionapp config appsettings set --subscription $env:AZURE_SUBSCRIPTION_ID --resource-group $env:AZURE_RESOURCE_GROUP `
-            --name $env:AZURE_FUNCTION_APP_NAME --settings DEVICE_NOTIFICATION_COLLECTION_ENABLED=false --only-show-errors | Out-Null
-        throw 'The live Function setting was rolled back because the azd environment could not record enablement.'
+function Get-LiveCollectionSetting {
+    param([string[]] $TargetArguments)
+
+    $value = & az functionapp config appsettings list @TargetArguments `
+        --query "[?name=='DEVICE_NOTIFICATION_COLLECTION_ENABLED'].value | [0]" --only-show-errors -o tsv
+    if ($LASTEXITCODE -ne 0 -or ($value -isnot [string]) -or $value -notin @('true', 'false')) {
+        throw 'Unable to read an explicit live collection setting on the Function App.'
     }
-    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_ONBOARDING_STATUS' 'enabled-awaiting-live-event-validation'
+    return $value
+}
+
+function Read-CollectionBookkeepingValue {
+    param([string] $Name)
+
+    try { Get-AzdEnvironmentValue $Name -Authoritative }
+    catch { return $null }
+}
+
+if ($PSCmdlet.ShouldProcess($env:AZURE_FUNCTION_APP_NAME, 'Enable device notification collection')) {
+    $targetArguments = @('--subscription', $env:AZURE_SUBSCRIPTION_ID, '--resource-group', $env:AZURE_RESOURCE_GROUP,
+        '--name', $env:AZURE_FUNCTION_APP_NAME)
+    $priorSetting = Get-LiveCollectionSetting -TargetArguments $targetArguments
+    $desiredBookkeeping = [ordered]@{
+        DEVICE_NOTIFICATION_ONBOARDING_STATUS = 'enabled-awaiting-live-event-validation'
+        DEVICE_NOTIFICATION_COLLECTION_ENABLED = 'true'
+    }
+    $priorBookkeeping = @{}
+    foreach ($name in $desiredBookkeeping.Keys) {
+        $priorBookkeeping[$name] = Read-CollectionBookkeepingValue $name
+    }
+    if ($priorBookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED -notin @('true', 'false')) {
+        throw 'Unable to read the prior azd DEVICE_NOTIFICATION_COLLECTION_ENABLED value. Confirm the selected azd environment has an explicit collection setting before retrying.'
+    }
+
+    $actual = $priorSetting
+    $attemptedBookkeeping = [System.Collections.Generic.List[string]]::new()
+    try {
+        if ($priorSetting -eq 'false') {
+            # A failed write may still have applied. Treat the live value as unknown until readback.
+            $actual = $null
+            $failure = 'The Function App enablement write failed.'
+            & az functionapp config appsettings set @targetArguments `
+                --settings DEVICE_NOTIFICATION_COLLECTION_ENABLED=true --only-show-errors | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw $failure }
+            $failure = 'The Function App enablement readback did not verify true.'
+            $actual = Get-LiveCollectionSetting -TargetArguments $targetArguments
+            if ($actual -ne 'true') { throw $failure }
+        }
+
+        # Provisioning consumes the azd collection flag. Record and verify onboarding first.
+        foreach ($name in $desiredBookkeeping.Keys) {
+            $failure = "Unable to write azd bookkeeping value '$name'."
+            $attemptedBookkeeping.Add($name)
+            Set-AzdEnvironmentValue $name $desiredBookkeeping[$name]
+            $failure = "Unable to verify azd bookkeeping value '$name'."
+            if ((Read-CollectionBookkeepingValue $name) -cne $desiredBookkeeping[$name]) { throw $failure }
+        }
+    }
+    catch {
+        $unresolvedBookkeeping = [System.Collections.Generic.List[string]]::new()
+        # Restore the deployment flag first if persistence may have changed it.
+        for ($index = $attemptedBookkeeping.Count - 1; $index -ge 0; $index--) {
+            $name = $attemptedBookkeeping[$index]
+            $priorValue = $priorBookkeeping[$name]
+            $recordedValue = Read-CollectionBookkeepingValue $name
+            if ($null -eq $priorValue) {
+                $unresolvedBookkeeping.Add($name)
+            } elseif ($recordedValue -cne $priorValue) {
+                $restored = $false
+                try {
+                    Set-AzdEnvironmentValue $name $priorValue
+                    $restored = $true
+                }
+                catch { $restored = $false }
+                $readback = Read-CollectionBookkeepingValue $name
+                if (-not $restored -or $readback -cne $priorValue) { $unresolvedBookkeeping.Add($name) }
+            }
+        }
+
+        if ($null -eq $actual) {
+            try { $actual = Get-LiveCollectionSetting -TargetArguments $targetArguments }
+            catch { $actual = $null }
+        }
+        if ($priorSetting -eq 'true') {
+            $liveState = 'The previously enabled Function setting was preserved.'
+        } elseif ($actual -eq $priorSetting) {
+            $liveState = 'Readback confirmed that the live Function setting is still paused.'
+        } else {
+            $restoreSucceeded = $false
+            try {
+                # One compensating write to the known prior value, followed by an independent readback.
+                & az functionapp config appsettings set @targetArguments `
+                    --settings "DEVICE_NOTIFICATION_COLLECTION_ENABLED=$priorSetting" --only-show-errors | Out-Null
+                $restoreSucceeded = $LASTEXITCODE -eq 0
+            }
+            catch { $restoreSucceeded = $false }
+            $restoredSetting = 'unavailable'
+            try { $restoredSetting = Get-LiveCollectionSetting -TargetArguments $targetArguments }
+            catch { $restoredSetting = 'unavailable' }
+            if ($restoreSucceeded -and $restoredSetting -eq $priorSetting) {
+                $liveState = 'The live Function setting was restored and verified as paused.'
+            } else {
+                $liveState = "The live Function setting is unresolved (restore command succeeded: $restoreSucceeded, readback: $restoredSetting). Inspect the Function setting before retrying."
+            }
+        }
+
+        if ($unresolvedBookkeeping.Count -gt 0) {
+            $names = $unresolvedBookkeeping -join ', '
+            throw "$failure $liveState azd bookkeeping is unresolved for $names. Reconcile the selected azd environment before retrying or provisioning."
+        }
+        if ($attemptedBookkeeping.Count -gt 0) {
+            throw "$failure $liveState The attempted azd bookkeeping values were verified at their prior values."
+        }
+        throw "$failure $liveState"
+    }
     Write-Host 'Collection is ENABLED. Trigger a real Graph-backed event for every selected delivery path; monitor the poison queue and Function logs.'
 }
