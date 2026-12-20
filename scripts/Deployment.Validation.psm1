@@ -376,7 +376,7 @@ function Get-ProjectValidationDefinition {
         -Action {
             $configuration = Get-DeviceNotificationValidationConfiguration
             if (-not $configuration.UsesTeamsDm) {
-                return (New-AzdCheckOutcome -Status skipped `
+                return (New-AzdCheckOutcome -Status info `
                     -Summary 'Bot authentication probing is not applicable because no personal Teams route is configured.')
             }
             $activity = @{
@@ -472,7 +472,11 @@ function Get-ProjectValidationDefinition {
         -Title 'Configured notification routes deliver synthetic events' `
         -Summary 'Every selected synthetic event was delivered through all configured routes.' `
         -SideEffect syntheticDelivery `
-        -DependsOn 'context.azure-session' `
+        -DependsOn @(
+            'context.template-root', 'context.azure-session', 'configuration.notification-routing',
+            'runtime.function-app', 'identity.graph-app-roles', 'configuration.bot-endpoint',
+            'security.bot-rejects-unauthenticated', 'security.basic-publishing-disabled', 'runtime.collection-readiness'
+        ) `
         -Remediation 'Keep collection paused, correct the failed Teams or email route, and rerun with -TestDelivery.' `
         -Action {
             try {
