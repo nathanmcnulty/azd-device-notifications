@@ -33,20 +33,35 @@ Describe 'Collection enablement' {
             bookkeeping = @{
                 DEVICE_NOTIFICATION_COLLECTION_ENABLED = 'false'
                 DEVICE_NOTIFICATION_ONBOARDING_STATUS = 'delivery-tested'
+                DEVICE_NOTIFICATION_DELIVERY_TESTED = 'true'
+                DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT = 'test-fingerprint'
             }
             failEnableWrite = $false
             ignoreEnableWrite = $false
+            staleLiveRead = $false
+            pendingLiveRead = $null
             failRead = 0
             failRestoreWrite = $false
             failPersistence = ''
             persistBeforeFail = $false
             failLocalRestore = $false
+            staleLocalRestoreRead = $false
             localWrites = [System.Collections.Generic.List[string]]::new()
             stalePersistence = ''
+            pendingLocalRead = @{}
+            liveAtLocalRestore = [System.Collections.Generic.List[string]]::new()
         }
         Mock Import-Module {}
         Mock Get-AzdEnvironmentValue {
-            if ($Authoritative) { return $global:notificationCollectionTest.bookkeeping[$Name] }
+            if ($Authoritative) {
+                $state = $global:notificationCollectionTest
+                if ($state.pendingLocalRead.ContainsKey($Name)) {
+                    $prior = $state.pendingLocalRead[$Name]
+                    $state.pendingLocalRead.Remove($Name)
+                    return $prior
+                }
+                return $state.bookkeeping[$Name]
+            }
             [Environment]::GetEnvironmentVariable($Name)
         }
         Mock Assert-AzdTenantContext {}
@@ -60,7 +75,13 @@ Describe 'Collection enablement' {
             if ($args -contains 'list') {
                 $global:notificationCollectionTest.reads++
                 if ($global:notificationCollectionTest.reads -eq $global:notificationCollectionTest.failRead) { $global:LASTEXITCODE = 1; return }
-                return $global:notificationCollectionTest.live
+                $state = $global:notificationCollectionTest
+                if ($null -ne $state.pendingLiveRead) {
+                    $prior = $state.pendingLiveRead
+                    $state.pendingLiveRead = $null
+                    return $prior
+                }
+                return $state.live
             }
             $setting = @($args | Where-Object { $_ -like 'DEVICE_NOTIFICATION_COLLECTION_ENABLED=*' })
             if ($args -notcontains 'set' -or $setting.Count -ne 1) { throw 'Unexpected Azure CLI invocation' }
@@ -71,21 +92,32 @@ Describe 'Collection enablement' {
                 if ($global:notificationCollectionTest.failEnableWrite) { $global:LASTEXITCODE = 1 }
                 return
             }
-            $global:notificationCollectionTest.live = $value
+            $state = $global:notificationCollectionTest
+            $state.pendingLiveRead = if ($value -eq 'true' -and $state.staleLiveRead) { $state.live }
+            $state.live = $value
             if ($value -eq 'true' -and $global:notificationCollectionTest.failEnableWrite) { $global:LASTEXITCODE = 1 }
         }
         Mock Set-AzdEnvironmentValue {
             $state = $global:notificationCollectionTest
             $state.localWrites.Add("$Name=$Value")
             $enabling = $Value -in @('true', 'enabled-awaiting-live-event-validation')
-            if ($enabling -and $state.failPersistence -eq $Name) {
-                if ($state.persistBeforeFail) { $state.bookkeeping[$Name] = $Value }
-                throw 'Inert exception text must stay out of the operator error'
+            if ($enabling) {
+                if ($state.stalePersistence -eq $Name) { $state.pendingLocalRead[$Name] = $state.bookkeeping[$Name] }
+                if ($state.failPersistence -eq $Name) {
+                    if ($state.persistBeforeFail) { $state.bookkeeping[$Name] = $Value }
+                    throw 'Inert exception text must stay out of the operator error'
+                }
+            } else {
+                $state.liveAtLocalRestore.Add($state.live)
+                if ($state.failLocalRestore -and $Name -eq 'DEVICE_NOTIFICATION_COLLECTION_ENABLED') {
+                    throw 'Simulated azd restore failure'
+                }
+                $state.pendingLocalRead.Remove($Name)
+                if ($state.staleLocalRestoreRead -and $Name -eq 'DEVICE_NOTIFICATION_COLLECTION_ENABLED') {
+                    $state.pendingLocalRead[$Name] = $state.bookkeeping[$Name]
+                }
             }
-            if (-not $enabling -and $state.failLocalRestore -and $Name -eq 'DEVICE_NOTIFICATION_COLLECTION_ENABLED') {
-                throw 'Simulated azd restore failure'
-            }
-            if ($state.stalePersistence -ne $Name) { $state.bookkeeping[$Name] = $Value }
+            $state.bookkeeping[$Name] = $Value
         }
     }
 
@@ -101,6 +133,7 @@ Describe 'Collection enablement' {
         @{ initial = 'true'; reads = 1; writes = @() }
     ) {
         $global:notificationCollectionTest.live = $initial
+        $global:notificationCollectionTest.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED = $initial
         Mock Set-AzdEnvironmentValue {
             if ($global:notificationCollectionTest.reads -ne $reads -or $global:notificationCollectionTest.live -ne 'true') {
                 throw 'Persistence preceded live verification'
@@ -112,10 +145,9 @@ Describe 'Collection enablement' {
         & $enable -Confirm:$false
 
         $global:notificationCollectionTest.writes.ToArray() | Should -Be $writes
-        $global:notificationCollectionTest.localWrites.ToArray() | Should -Be @(
-            'DEVICE_NOTIFICATION_ONBOARDING_STATUS=enabled-awaiting-live-event-validation'
-            'DEVICE_NOTIFICATION_COLLECTION_ENABLED=true'
-        )
+        $expectedLocalWrites = @('DEVICE_NOTIFICATION_ONBOARDING_STATUS=enabled-awaiting-live-event-validation')
+        if ($initial -eq 'false') { $expectedLocalWrites += 'DEVICE_NOTIFICATION_COLLECTION_ENABLED=true' }
+        $global:notificationCollectionTest.localWrites.ToArray() | Should -Be $expectedLocalWrites
         $global:notificationCollectionTest.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'true'
         $global:notificationCollectionTest.bookkeeping.DEVICE_NOTIFICATION_ONBOARDING_STATUS | Should -Be 'enabled-awaiting-live-event-validation'
     }
@@ -137,14 +169,73 @@ Describe 'Collection enablement' {
         Should -Invoke Set-AzdEnvironmentValue -Times 0 -Exactly
     }
 
-    It 'avoids a compensating write when readback confirms collection stayed paused' {
+    It 'compensates once after an ambiguous enable error even if the write never applied' {
         $global:notificationCollectionTest.ignoreEnableWrite = $true
         $global:notificationCollectionTest.failEnableWrite = $true
 
-        { & $enable -Confirm:$false } | Should -Throw '*still paused*'
+        { & $enable -Confirm:$false } | Should -Throw '*restored and verified*'
         $global:notificationCollectionTest.reads | Should -Be 2
-        $global:notificationCollectionTest.writes.ToArray() | Should -Be @('true')
+        $global:notificationCollectionTest.writes.ToArray() | Should -Be @('true', 'false')
         Should -Invoke Set-AzdEnvironmentValue -Times 0 -Exactly
+    }
+
+    It 'rejects inconsistent authoritative collection state before either write (live <live>, azd <persisted>)' -ForEach @(
+        @{ live = 'false'; persisted = 'true' }
+        @{ live = 'true'; persisted = 'false' }
+    ) {
+        $state = $global:notificationCollectionTest
+        $state.live = $live
+        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED = $persisted
+
+        { & $enable -Confirm:$false } | Should -Throw '*collection settings disagree*Reconcile*'
+        $state.writes.Count | Should -Be 0
+        $state.localWrites.Count | Should -Be 0
+        $state.live | Should -Be $live
+        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be $persisted
+    }
+
+    It 'requires authoritative proof even with a valid inherited flag and fingerprint (<name>)' -ForEach @(
+        @{ name = 'DEVICE_NOTIFICATION_DELIVERY_TESTED'; persisted = 'false' }
+        @{ name = 'DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT'; persisted = 'stale-fingerprint' }
+    ) {
+        $state = $global:notificationCollectionTest
+        $state.bookkeeping[$name] = $persisted
+
+        { & $enable -Confirm:$false } | Should -Throw '*has not passed Test-Deployment.ps1 -TestDelivery*'
+        $state.writes.Count | Should -Be 0
+        $state.localWrites.Count | Should -Be 0
+        $state.bookkeeping[$name] | Should -Be $persisted
+    }
+
+    It 'allows the explicit proof override with scope confirmation intact' {
+        $state = $global:notificationCollectionTest
+        $state.bookkeeping.DEVICE_NOTIFICATION_DELIVERY_TESTED = 'false'
+        $env:DEVICE_NOTIFICATION_ENABLE_CONFIRMATION = 'wrong scope'
+        { & $enable -AllowUntestedDestination -Confirm:$false } | Should -Throw '*Noninteractive enablement requires*'
+        $state.writes.Count | Should -Be 0
+        $state.localWrites.Count | Should -Be 0
+
+        $env:DEVICE_NOTIFICATION_ENABLE_CONFIRMATION = 'ENABLE SELECTED SCOPE'
+        & $enable -AllowUntestedDestination -Confirm:$false
+        $state.writes.ToArray() | Should -Be @('true')
+        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'true'
+        $state.bookkeeping.DEVICE_NOTIFICATION_DELIVERY_TESTED | Should -Be 'false'
+        $state.bookkeeping.DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT | Should -Be 'test-fingerprint'
+    }
+
+    It 'compensates an applied live write when the first read can return the old value (<scenario>)' -ForEach @(
+        @{ scenario = 'successful write'; failWrite = $false; readCount = 3 }
+        @{ scenario = 'uncertain write'; failWrite = $true; readCount = 2 }
+    ) {
+        $state = $global:notificationCollectionTest
+        $state.staleLiveRead = $true
+        $state.failEnableWrite = $failWrite
+
+        { & $enable -Confirm:$false } | Should -Throw '*restored and verified*'
+        $state.writes.ToArray() | Should -Be @('true', 'false')
+        $state.reads | Should -Be $readCount
+        $state.live | Should -Be 'false'
+        $state.localWrites.Count | Should -Be 0
     }
 
     It 'does not rewrite or disable a previously enabled Function when bookkeeping fails' {
@@ -197,16 +288,20 @@ Describe 'Collection enablement' {
         $state.bookkeeping.DEVICE_NOTIFICATION_ONBOARDING_STATUS | Should -Be 'delivery-tested'
     }
 
-    It 'reports unresolved azd state if the collection flag cannot be restored' {
+    It 'reports unresolved azd state if restoration cannot be verified (<scenario>)' -ForEach @(
+        @{ scenario = 'restore command failed'; restoreFails = $true; expectedFlag = 'true' }
+        @{ scenario = 'restore readback stale'; restoreFails = $false; expectedFlag = 'false' }
+    ) {
         $state = $global:notificationCollectionTest
         $state.failPersistence = 'DEVICE_NOTIFICATION_COLLECTION_ENABLED'
         $state.persistBeforeFail = $true
-        $state.failLocalRestore = $true
+        $state.failLocalRestore = $restoreFails
+        $state.staleLocalRestoreRead = -not $restoreFails
 
         { & $enable -Confirm:$false } | Should -Throw '*restored and verified*azd bookkeeping is unresolved for DEVICE_NOTIFICATION_COLLECTION_ENABLED*'
         $state.writes.ToArray() | Should -Be @('true', 'false')
         @($state.localWrites | Where-Object { $_ -eq 'DEVICE_NOTIFICATION_COLLECTION_ENABLED=false' }).Count | Should -Be 1
-        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'true'
+        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be $expectedFlag
         $state.bookkeeping.DEVICE_NOTIFICATION_ONBOARDING_STATUS | Should -Be 'delivery-tested'
     }
 
@@ -222,13 +317,28 @@ Describe 'Collection enablement' {
         $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'false'
     }
 
-    It 'treats a successful azd write with stale readback as a bookkeeping failure' {
-        $global:notificationCollectionTest.stalePersistence = 'DEVICE_NOTIFICATION_ONBOARDING_STATUS'
+    It 'pauses live first and compensates an applied azd write with a stale first read (<scenario>)' -ForEach @(
+        @{ scenario = 'successful write'; failWrite = $false }
+        @{ scenario = 'uncertain write'; failWrite = $true }
+    ) {
+        $state = $global:notificationCollectionTest
+        $state.stalePersistence = 'DEVICE_NOTIFICATION_COLLECTION_ENABLED'
+        if ($failWrite) {
+            $state.failPersistence = $state.stalePersistence
+            $state.persistBeforeFail = $true
+        }
 
-        { & $enable -Confirm:$false } | Should -Throw '*restored and verified*azd bookkeeping*'
-        $global:notificationCollectionTest.writes.ToArray() | Should -Be @('true', 'false')
-        $global:notificationCollectionTest.bookkeeping.DEVICE_NOTIFICATION_ONBOARDING_STATUS | Should -Be 'delivery-tested'
-        $global:notificationCollectionTest.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'false'
+        { & $enable -Confirm:$false } | Should -Throw '*restored and verified*azd bookkeeping values were verified at their prior values*'
+        $state.writes.ToArray() | Should -Be @('true', 'false')
+        $state.localWrites.ToArray() | Should -Be @(
+            'DEVICE_NOTIFICATION_ONBOARDING_STATUS=enabled-awaiting-live-event-validation'
+            'DEVICE_NOTIFICATION_COLLECTION_ENABLED=true'
+            'DEVICE_NOTIFICATION_COLLECTION_ENABLED=false'
+            'DEVICE_NOTIFICATION_ONBOARDING_STATUS=delivery-tested'
+        )
+        $state.liveAtLocalRestore.ToArray() | Should -Be @('false', 'false')
+        $state.bookkeeping.DEVICE_NOTIFICATION_ONBOARDING_STATUS | Should -Be 'delivery-tested'
+        $state.bookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED | Should -Be 'false'
     }
 
     It 'reports unresolved live state without retrying restoration (<scenario>)' -ForEach @(

@@ -9,6 +9,14 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Tenant.Guards.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Configuration.Validation.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Exchange.Management.psm1') -Force
+
+function Read-RecordedNotificationValue {
+    param([string] $Name)
+
+    try { Get-AzdEnvironmentValue $Name -Authoritative }
+    catch { return $null }
+}
+
 foreach ($name in @('AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID', 'AZURE_RESOURCE_GROUP', 'AZURE_FUNCTION_APP_NAME',
         'DEVICE_NOTIFICATION_ROUTING_JSON', 'TEAMS_ADMIN_WEBHOOK_URL', 'ADMIN_EMAIL_RECIPIENTS', 'EMAIL_SENDER_UPN',
         'ENTRA_POLL_SCHEDULE', 'INTUNE_POLL_SCHEDULE', 'ENROLLMENT_LOOKBACK_HOURS', 'ENTRA_AUDIT_OVERLAP_MINUTES',
@@ -16,7 +24,6 @@ foreach ($name in @('AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID', 'AZURE_RESOURCE_
         'DEVICE_NOTIFICATION_EXCHANGE_INTENT_STATUS', 'DEVICE_NOTIFICATION_EXCHANGE_ADMIN_UPN',
         'DEVICE_NOTIFICATION_EXCHANGE_TENANT_ID', 'DEVICE_NOTIFICATION_EXCHANGE_SENDER_UPN',
         'DEVICE_NOTIFICATION_EXCHANGE_WORKLOAD_CLIENT_ID', 'DEVICE_NOTIFICATION_EXCHANGE_WORKLOAD_PRINCIPAL_ID',
-        'DEVICE_NOTIFICATION_ONBOARDING_STATUS', 'DEVICE_NOTIFICATION_DELIVERY_TESTED', 'DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT',
         'AZURE_WORKLOAD_CLIENT_ID')) {
     [void](Get-AzdEnvironmentValue $name)
 }
@@ -55,9 +62,11 @@ Write-Host "  Routes: $($configuration.EnabledRouteCount)"
 $expectedFingerprint = Get-NotificationDeliveryFingerprint -RoutingJson $env:DEVICE_NOTIFICATION_ROUTING_JSON `
     -TeamsWebhookUrl $env:TEAMS_ADMIN_WEBHOOK_URL -AdminEmailRecipients $env:ADMIN_EMAIL_RECIPIENTS `
     -EmailSenderUpn $env:EMAIL_SENDER_UPN -FunctionAppName $env:AZURE_FUNCTION_APP_NAME -WorkloadClientId $env:AZURE_WORKLOAD_CLIENT_ID
-$proofValid = $env:DEVICE_NOTIFICATION_DELIVERY_TESTED -eq 'true' -and $env:DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT -ceq $expectedFingerprint
+$deliveryTested = Read-RecordedNotificationValue 'DEVICE_NOTIFICATION_DELIVERY_TESTED'
+$deliveryFingerprint = Read-RecordedNotificationValue 'DEVICE_NOTIFICATION_DELIVERY_TEST_FINGERPRINT'
+$proofValid = $deliveryTested -eq 'true' -and $deliveryFingerprint -ceq $expectedFingerprint
 if (-not $proofValid -and -not $AllowUntestedDestination) {
-    throw 'Current delivery configuration has not passed Test-Deployment.ps1 -TestDelivery. Collection remains paused.'
+    throw 'Current delivery configuration has not passed Test-Deployment.ps1 -TestDelivery. Enablement stopped.'
 }
 if (-not $proofValid) { Write-Warning 'OVERRIDE: collection will start without proof that every configured destination can deliver. Events can be permanently missed.' }
 $expected = if ($tenantWide) { 'ENABLE ALL USERS' } else { 'ENABLE SELECTED SCOPE' }
@@ -82,13 +91,6 @@ function Get-LiveCollectionSetting {
     return $value
 }
 
-function Read-CollectionBookkeepingValue {
-    param([string] $Name)
-
-    try { Get-AzdEnvironmentValue $Name -Authoritative }
-    catch { return $null }
-}
-
 if ($PSCmdlet.ShouldProcess($env:AZURE_FUNCTION_APP_NAME, 'Enable device notification collection')) {
     $targetArguments = @('--subscription', $env:AZURE_SUBSCRIPTION_ID, '--resource-group', $env:AZURE_RESOURCE_GROUP,
         '--name', $env:AZURE_FUNCTION_APP_NAME)
@@ -99,69 +101,47 @@ if ($PSCmdlet.ShouldProcess($env:AZURE_FUNCTION_APP_NAME, 'Enable device notific
     }
     $priorBookkeeping = @{}
     foreach ($name in $desiredBookkeeping.Keys) {
-        $priorBookkeeping[$name] = Read-CollectionBookkeepingValue $name
+        $priorBookkeeping[$name] = Read-RecordedNotificationValue $name
     }
-    if ($priorBookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED -notin @('true', 'false')) {
+    $recordedCollection = $priorBookkeeping.DEVICE_NOTIFICATION_COLLECTION_ENABLED
+    if ($recordedCollection -notin @('true', 'false')) {
         throw 'Unable to read the prior azd DEVICE_NOTIFICATION_COLLECTION_ENABLED value. Confirm the selected azd environment has an explicit collection setting before retrying.'
     }
 
-    $actual = $priorSetting
+    if ($recordedCollection -ne $priorSetting) {
+        throw "The Function App and azd collection settings disagree (live: $priorSetting, azd: $recordedCollection). Reconcile both settings before enabling or provisioning."
+    }
+
+    $attemptedLiveEnablement = $false
     $attemptedBookkeeping = [System.Collections.Generic.List[string]]::new()
     try {
         if ($priorSetting -eq 'false') {
-            # A failed write may still have applied. Treat the live value as unknown until readback.
-            $actual = $null
             $failure = 'The Function App enablement write failed.'
+            $attemptedLiveEnablement = $true
             & az functionapp config appsettings set @targetArguments `
                 --settings DEVICE_NOTIFICATION_COLLECTION_ENABLED=true --only-show-errors | Out-Null
             if ($LASTEXITCODE -ne 0) { throw $failure }
             $failure = 'The Function App enablement readback did not verify true.'
-            $actual = Get-LiveCollectionSetting -TargetArguments $targetArguments
-            if ($actual -ne 'true') { throw $failure }
+            if ((Get-LiveCollectionSetting -TargetArguments $targetArguments) -ne 'true') { throw $failure }
         }
 
         # Provisioning consumes the azd collection flag. Record and verify onboarding first.
         foreach ($name in $desiredBookkeeping.Keys) {
+            if ($priorBookkeeping[$name] -ceq $desiredBookkeeping[$name]) { continue }
             $failure = "Unable to write azd bookkeeping value '$name'."
             $attemptedBookkeeping.Add($name)
             Set-AzdEnvironmentValue $name $desiredBookkeeping[$name]
             $failure = "Unable to verify azd bookkeeping value '$name'."
-            if ((Read-CollectionBookkeepingValue $name) -cne $desiredBookkeeping[$name]) { throw $failure }
+            if ((Read-RecordedNotificationValue $name) -cne $desiredBookkeeping[$name]) { throw $failure }
         }
     }
     catch {
-        $unresolvedBookkeeping = [System.Collections.Generic.List[string]]::new()
-        # Restore the deployment flag first if persistence may have changed it.
-        for ($index = $attemptedBookkeeping.Count - 1; $index -ge 0; $index--) {
-            $name = $attemptedBookkeeping[$index]
-            $priorValue = $priorBookkeeping[$name]
-            $recordedValue = Read-CollectionBookkeepingValue $name
-            if ($null -eq $priorValue) {
-                $unresolvedBookkeeping.Add($name)
-            } elseif ($recordedValue -cne $priorValue) {
-                $restored = $false
-                try {
-                    Set-AzdEnvironmentValue $name $priorValue
-                    $restored = $true
-                }
-                catch { $restored = $false }
-                $readback = Read-CollectionBookkeepingValue $name
-                if (-not $restored -or $readback -cne $priorValue) { $unresolvedBookkeeping.Add($name) }
-            }
-        }
-
-        if ($null -eq $actual) {
-            try { $actual = Get-LiveCollectionSetting -TargetArguments $targetArguments }
-            catch { $actual = $null }
-        }
-        if ($priorSetting -eq 'true') {
+        if (-not $attemptedLiveEnablement) {
             $liveState = 'The previously enabled Function setting was preserved.'
-        } elseif ($actual -eq $priorSetting) {
-            $liveState = 'Readback confirmed that the live Function setting is still paused.'
         } else {
             $restoreSucceeded = $false
             try {
-                # One compensating write to the known prior value, followed by an independent readback.
+                # A read after the enable attempt can still show the old value. Restore once, then read again.
                 & az functionapp config appsettings set @targetArguments `
                     --settings "DEVICE_NOTIFICATION_COLLECTION_ENABLED=$priorSetting" --only-show-errors | Out-Null
                 $restoreSucceeded = $LASTEXITCODE -eq 0
@@ -175,6 +155,25 @@ if ($PSCmdlet.ShouldProcess($env:AZURE_FUNCTION_APP_NAME, 'Enable device notific
             } else {
                 $liveState = "The live Function setting is unresolved (restore command succeeded: $restoreSucceeded, readback: $restoredSetting). Inspect the Function setting before retrying."
             }
+        }
+
+        $unresolvedBookkeeping = [System.Collections.Generic.List[string]]::new()
+        # Restore attempted writes in reverse order, starting with the flag used by provisioning.
+        for ($index = $attemptedBookkeeping.Count - 1; $index -ge 0; $index--) {
+            $name = $attemptedBookkeeping[$index]
+            $priorValue = $priorBookkeeping[$name]
+            if ($null -eq $priorValue) {
+                $unresolvedBookkeeping.Add($name)
+                continue
+            }
+            $restored = $false
+            try {
+                Set-AzdEnvironmentValue $name $priorValue
+                $restored = $true
+            }
+            catch { $restored = $false }
+            $readback = Read-RecordedNotificationValue $name
+            if (-not $restored -or $readback -cne $priorValue) { $unresolvedBookkeeping.Add($name) }
         }
 
         if ($unresolvedBookkeeping.Count -gt 0) {
