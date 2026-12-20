@@ -99,7 +99,7 @@ The setup wizard asks you to:
 
 Rerunning `azd up` reuses and rechecks saved choices. No Node.js installation or npm package restore is performed on the administrator workstation or in Azure.
 
-After a `v1.0.0` release exists, production deployments should pin it:
+Pin the published `v1.0.0` tag to use that snapshot for a review or test deployment.
 
 ```powershell
 azd init --template nathanmcnulty/azd-device-notifications --branch v1.0.0

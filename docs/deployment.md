@@ -30,7 +30,7 @@ After provisioning, every script that can deploy to, read keys from, test, enabl
 
 ## 2. Initialize and review choices
 
-Until the first stable release is published, use the default branch only for review and test deployments:
+Use the default branch only for review and test deployments.
 
 ```powershell
 azd init --template nathanmcnulty/azd-device-notifications
@@ -47,7 +47,7 @@ The first-run review covers:
 
 Choices are saved in the azd environment. An interrupted or incomplete onboarding resumes and revalidates those choices. Advanced administrators can configure the same environment values described in [configuration](configuration.md).
 
-After the first stable release, production initialization should pin that release rather than follow `main`:
+Pin the published `v1.0.0` tag to use that snapshot for a review or test deployment.
 
 ```powershell
 azd init --template nathanmcnulty/azd-device-notifications --branch v1.0.0
