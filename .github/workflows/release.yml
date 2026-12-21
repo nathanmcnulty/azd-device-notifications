@@ -51,6 +51,13 @@ jobs:
           cache: npm
           cache-dependency-path: src/package-lock.json
 
+      - name: Verify PowerShell 7.6 or newer
+        shell: pwsh
+        run: |
+          if ($PSVersionTable.PSVersion -lt [version]'7.6' -or -not [Environment]::Is64BitProcess) {
+            throw "Expected 64-bit PowerShell 7.6 or newer; observed $($PSVersionTable.PSVersion)."
+          }
+
       - name: Install repository validation dependencies
         shell: pwsh
         run: |

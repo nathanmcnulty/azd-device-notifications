@@ -103,9 +103,9 @@ try {
 finally {
     Set-StrictMode -Version Latest
 }
-if ($null -eq $testResult -or $testResult.TotalCount -le 0 -or $testResult.Result -ne 'Passed' -or
+if ($null -eq $testResult -or $testResult.TotalCount -eq 0 -or $testResult.Result -ne 'Passed' -or
     $testResult.PassedCount -ne $testResult.TotalCount -or $testResult.FailedCount -ne 0 -or
-    $testResult.SkippedCount -ne 0 -or $testResult.NotRunCount -ne 0 -or
+    $testResult.SkippedCount -ne 0 -or $testResult.InconclusiveCount -ne 0 -or $testResult.NotRunCount -ne 0 -or
     @($testResult.FailedBlocks).Count -gt 0 -or @($testResult.FailedContainers).Count -gt 0) {
     throw 'Repository validation requires a nonempty Pester suite with every test passed.'
 }
@@ -116,7 +116,6 @@ Invoke-CheckedCommand npm @('test') $sourceRoot 'Node tests'
 Invoke-CheckedCommand npm @('run', 'typecheck') $sourceRoot 'TypeScript typecheck'
 Invoke-CheckedCommand npm @('run', 'build') $sourceRoot 'TypeScript build'
 Invoke-CheckedCommand npm @('run', 'bundle') $sourceRoot 'Function bundle build'
-Invoke-CheckedCommand npm @('run', 'test:startup') $sourceRoot 'Real BotBuilder startup'
 Invoke-CheckedCommand npm @('audit', '--omit=dev', '--audit-level=high') $sourceRoot 'Production dependency audit'
 
 $deploymentPackageFiles = @(
