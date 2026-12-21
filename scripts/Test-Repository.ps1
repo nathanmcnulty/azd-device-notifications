@@ -105,7 +105,7 @@ finally {
 }
 if ($null -eq $testResult -or $testResult.TotalCount -le 0 -or $testResult.Result -ne 'Passed' -or
     $testResult.PassedCount -ne $testResult.TotalCount -or $testResult.FailedCount -ne 0 -or
-    $testResult.SkippedCount -ne 0 -or $testResult.NotRunCount -ne 0 -or
+    $testResult.SkippedCount -ne 0 -or $testResult.InconclusiveCount -ne 0 -or $testResult.NotRunCount -ne 0 -or
     @($testResult.FailedBlocks).Count -gt 0 -or @($testResult.FailedContainers).Count -gt 0) {
     throw 'Repository validation requires a nonempty Pester suite with every test passed.'
 }
