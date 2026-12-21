@@ -57,6 +57,10 @@ azd init --template nathanmcnulty/azd-device-notifications --branch v1.0.0
 
 The initial deployment uploads the reviewed Function package already contained in the repository, with remote build disabled. It should report the Function App state and exact core Graph application-role assignments. When personal Teams messages are selected, it also creates `teams-app/device-notifications.zip`.
 
+The deployment hook reports the SHA-256 of the ZIP it submitted after Azure accepts the upload. For an independent byte comparison, first verify the exact subscription, tenant, Function App, deployment identity, and blob container in the app's Flex Consumption deployment settings. Use an operator's existing blob data read permission on that container. Read the package blob's ETag and download the blob with Azure CLI `--auth-mode login` and `--if-match` set to that ETag. Then compare its SHA-256 with the submission record. Azure resource management access and the app's managed identity permissions are separate from the operator's blob data access. [Azure Blob data permissions](https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access)
+
+Record the blob match separately from the deployment's activation evidence. Use the [Flex Consumption Deployment diagnostic](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan) on the same app to correlate the package with deployment history and package status.
+
 When upgrading an existing environment to a version that includes notification contracts, run `azd provision` before any code-only `azd deploy notifier`. Provisioning adds the environment metadata required for schema-valid delivery results; deploying the Function first causes startup to fail closed. See [Notification contracts](notification-contracts.md#provision-before-a-code-only-deployment).
 
 At this point `DEVICE_NOTIFICATION_COLLECTION_ENABLED` remains `false`. This is expected: a running Function App and assigned Graph permissions prove infrastructure readiness, not message delivery. Finish every selected destination below.

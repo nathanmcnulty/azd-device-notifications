@@ -214,7 +214,9 @@ function Get-ProjectValidationDefinition {
                 $required = @(Resolve-GraphPermissionPlan -GraphServicePrincipal $graph.value[0] -RequiredNames $requiredNames)
                 $assignments = Invoke-GraphJson -Method GET `
                     -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" @graphArgs
-                $assignedRoleIds = @($assignments.value | ForEach-Object { $_.appRoleId })
+                $graphAssignments = @(Select-GraphResourceRoleAssignments -Response $assignments `
+                    -GraphResourceId $graph.value[0].id -WorkloadPrincipalId $env:AZURE_WORKLOAD_PRINCIPAL_ID)
+                $assignedRoleIds = @($graphAssignments | ForEach-Object { $_.appRoleId })
                 foreach ($role in $required) {
                     if ($role.Id -notin $assignedRoleIds) {
                         return (New-AzdCheckFailure -Code 'identity.requiredGraphRoleMissing' `
