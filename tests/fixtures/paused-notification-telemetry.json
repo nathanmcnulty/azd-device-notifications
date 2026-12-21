@@ -1,0 +1,11 @@
+{
+  "traces": [
+    { "Message": "Registered Functions.dispatchDeviceNotification and Functions.testNotificationDelivery." },
+    { "Message": "Executing 'Functions.pollDirectoryAudits' (Reason='Timer schedule') with Functions.dispatchDeviceNotification registered." },
+    { "Message": "Diagnostic text quotes Executing 'Functions.testNotificationDelivery' without invocation." },
+    { "Message": "Documentation mentions AZD_NOTIFICATION_DELIVERY_RESULT without emitting a result." }
+  ],
+  "requests": [
+    { "Name": "pollDirectoryAudits", "OperationName": "Functions.pollDirectoryAudits" }
+  ]
+}
