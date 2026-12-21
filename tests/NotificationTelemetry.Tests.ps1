@@ -77,7 +77,7 @@ Describe 'Offline paused notification telemetry' {
     }
 
     It 'counts a structured skipped result as observed activity without returning the log body' {
-        $capture.traces += @{ Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"outcome":"skipped","fixture":"synthetic-private-value"}' }
+        $capture.traces += @{ Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"skipped","eventId":"synthetic-private-value"}' }
 
         $result = Invoke-TelemetryFixture
 
@@ -109,6 +109,49 @@ Describe 'Offline paused notification telemetry' {
 
         $result.status | Should -BeExactly 'activity-observed'
         $result.requestsAvailable | Should -BeFalse
+    }
+
+    It 'does not count a malformed delivery marker with <Suffix>' -ForEach @(
+        @{ Suffix = 'plain text'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT not JSON' }
+        @{ Suffix = 'no suffix'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT' }
+        @{ Suffix = 'an unsupported status'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"other"}' }
+        @{ Suffix = 'duplicate fields'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"other","status":"skipped"}' }
+    ) {
+        $capture.traces += @{ Message = $Message }
+
+        $result = Invoke-TelemetryFixture
+
+        $result.status | Should -BeExactly 'incomplete'
+        $result.tracesAvailable | Should -BeFalse
+        $result.traces.deliveryResults | Should -Be 0
+    }
+
+    It 'does not report negative evidence when a deployment check is malformed' {
+        $report.checks += 42
+
+        $result = Invoke-TelemetryFixture
+
+        $result.status | Should -BeExactly 'incomplete'
+        $result.syntheticDeliverySkipped | Should -BeFalse
+    }
+
+    It 'rejects duplicate evidence members before values can be overwritten' -ForEach @(
+        @{ Target = 'capture' }
+        @{ Target = 'report' }
+    ) {
+        $telemetryJson = ConvertTo-Json -InputObject $capture -Depth 10 -Compress
+        $reportJson = ConvertTo-Json -InputObject $report -Depth 10 -Compress
+        if ($Target -eq 'capture') {
+            $telemetryJson = '{"traces":[{"Message":"Executing ''Functions.dispatchDeviceNotification''"}],' + $telemetryJson.Substring(1)
+        }
+        else {
+            $reportJson = '{"mode":"delivery",' + $reportJson.Substring(1)
+        }
+        Set-Content -LiteralPath $telemetryPath -Value $telemetryJson
+        Set-Content -LiteralPath $reportPath -Value $reportJson
+
+        { & $script:telemetryTest -TelemetryPath $telemetryPath -DeploymentReportPath $reportPath } |
+            Should -Throw '*duplicate JSON members*'
     }
 
     It 'does not treat an unexecuted plan as proof of a skipped verify-mode check' {

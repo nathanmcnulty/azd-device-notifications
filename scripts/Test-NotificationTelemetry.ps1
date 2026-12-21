@@ -9,20 +9,55 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Assert-UniqueJsonMembers {
+    param([System.Text.Json.JsonElement] $Element)
+
+    switch ($Element.ValueKind) {
+        'Object' {
+            $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($property in $Element.EnumerateObject()) {
+                if (-not $names.Add($property.Name)) { throw 'Evidence contains duplicate JSON members.' }
+                Assert-UniqueJsonMembers $property.Value
+            }
+        }
+        'Array' {
+            foreach ($child in $Element.EnumerateArray()) { Assert-UniqueJsonMembers $child }
+        }
+    }
+}
+
+function ConvertFrom-EvidenceObject {
+    param([string] $Json, [string] $Label)
+
+    try {
+        $document = [System.Text.Json.JsonDocument]::Parse($Json, [System.Text.Json.JsonDocumentOptions] @{ MaxDepth = 80 })
+    }
+    catch {
+        throw "$Label must contain a readable JSON object."
+    }
+    try {
+        if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+            throw "$Label must contain a JSON object."
+        }
+        Assert-UniqueJsonMembers $document.RootElement
+        return ConvertFrom-Json -InputObject $Json -AsHashtable -NoEnumerate -Depth 80 -DateKind String
+    }
+    finally {
+        $document.Dispose()
+    }
+}
+
 function Read-EvidenceObject {
     param([string] $Path, [string] $Label)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @{} }
     try {
-        $value = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate -Depth 80
+        $json = Get-Content -LiteralPath $Path -Raw
     }
     catch {
         throw "$Label must contain a readable JSON object."
     }
-    if ($value -isnot [System.Collections.IDictionary]) {
-        throw "$Label must contain a JSON object."
-    }
-    return $value
+    return ConvertFrom-EvidenceObject $json $Label
 }
 
 $telemetry = Read-EvidenceObject $TelemetryPath 'Telemetry export'
@@ -32,6 +67,7 @@ $traces = $telemetry['traces']
 $requests = $telemetry['requests']
 $traceAvailable = $traces -is [array] -and $traces.Count -gt 0
 $requestAvailable = $requests -is [array] -and $requests.Count -gt 0
+$deliveryMarker = 'AZD_NOTIFICATION_DELIVERY_RESULT'
 
 $traceCounts = [ordered]@{
     rows = 0
@@ -55,7 +91,19 @@ if ($traces -is [array]) {
         $traceCounts.rows++
         if ($message.Contains('Functions.dispatchDeviceNotification', $ordinal)) { $traceCounts.dispatchMentions++ }
         if ($message.Contains('Functions.testNotificationDelivery', $ordinal)) { $traceCounts.syntheticMentions++ }
-        if ($message.StartsWith('AZD_NOTIFICATION_DELIVERY_RESULT ', $ordinal)) { $traceCounts.deliveryResults++ }
+        if ($message.StartsWith("$deliveryMarker ", $ordinal) -or [string]::Equals($message, $deliveryMarker, $ordinal)) {
+            try {
+                $result = ConvertFrom-EvidenceObject ($message.Substring($deliveryMarker.Length)) 'Delivery result'
+                if ($result['schemaVersion'] -isnot [string] -or -not [string]::Equals($result['schemaVersion'], '1.0', $ordinal) -or
+                    $result['status'] -isnot [string] -or $result['status'] -cnotmatch '\A(?:succeeded|alreadyDelivered|skipped|failed)\z') {
+                    throw 'Delivery result schema version or status is invalid.'
+                }
+                $traceCounts.deliveryResults++
+            }
+            catch {
+                $traceAvailable = $false
+            }
+        }
 
         $invocation = [regex]::Match($message, "\A(Executing|Executed) 'Functions\.(dispatchDeviceNotification|testNotificationDelivery|pollDirectoryAudits|pollManagedDevices)'(?=\s|\z)")
         if (-not $invocation.Success) { continue }
@@ -97,21 +145,35 @@ if ($requests -is [array]) {
     }
 }
 
-$checks = @($report['checks'] | Where-Object { $_ -is [System.Collections.IDictionary] })
-$delivery = @($checks | Where-Object { [string]::Equals($_['id'], 'delivery.synthetic-notification', $ordinal) })
-$readiness = @($checks | Where-Object { [string]::Equals($_['id'], 'runtime.collection-readiness', $ordinal) })
-$verifyReport = $report['reportType'] -is [string] -and
+$checks = $report['checks']
+$checksValid = $checks -is [array] -and $checks.Count -gt 0
+$checksById = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+if ($checksValid) {
+    foreach ($check in $checks) {
+        if ($check -isnot [System.Collections.IDictionary] -or $check['id'] -isnot [string] -or
+            $check['id'] -cnotmatch '\A[a-z][a-z0-9.-]+\z' -or $check['status'] -isnot [string] -or
+            $check['status'] -cnotmatch '\A(?:planned|pass|fail|warning|info|skipped)\z' -or
+            -not $checksById.TryAdd($check['id'], $check)) {
+            $checksValid = $false
+            break
+        }
+    }
+}
+$delivery = $null
+$readiness = $null
+[void] $checksById.TryGetValue('delivery.synthetic-notification', [ref] $delivery)
+[void] $checksById.TryGetValue('runtime.collection-readiness', [ref] $readiness)
+$verifyReport = $checksValid -and $report['reportType'] -is [string] -and
     [string]::Equals($report['reportType'], 'azdDeploymentValidation', $ordinal) -and
     $report['template'] -is [System.Collections.IDictionary] -and
     $report['template']['name'] -is [string] -and
     [string]::Equals($report['template']['name'], 'azd-device-notifications', $ordinal) -and
     $report['mode'] -is [string] -and
     [string]::Equals($report['mode'], 'verify', $ordinal)
-$skipped = $verifyReport -and $delivery.Count -eq 1 -and $delivery[0]['status'] -is [string] -and
-    [string]::Equals($delivery[0]['status'], 'skipped', $ordinal)
-$paused = $verifyReport -and $readiness.Count -eq 1 -and $readiness[0]['status'] -is [string] -and
-    [string]::Equals($readiness[0]['status'], 'warning', $ordinal) -and $readiness[0]['actual'] -is [string] -and
-    [string]::Equals($readiness[0]['actual'], 'false', $ordinal)
+$skipped = $verifyReport -and $null -ne $delivery -and [string]::Equals($delivery['status'], 'skipped', $ordinal)
+$paused = $verifyReport -and $null -ne $readiness -and
+    [string]::Equals($readiness['status'], 'warning', $ordinal) -and $readiness['actual'] -is [string] -and
+    [string]::Equals($readiness['actual'], 'false', $ordinal)
 
 $activity = $traceCounts.dispatchStarts + $traceCounts.dispatchEnds + $traceCounts.syntheticStarts +
     $traceCounts.syntheticEnds + $traceCounts.deliveryResults + $requestCounts.dispatchRequests + $requestCounts.syntheticRequests

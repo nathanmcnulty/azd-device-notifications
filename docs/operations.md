@@ -81,9 +81,9 @@ Use already-exported evidence from the same verified Function App and observatio
 ./scripts/Test-NotificationTelemetry.ps1 -TelemetryPath ./capture.json -DeploymentReportPath ./reports/deployment-validation.json | ConvertTo-Json -Depth 5
 ```
 
-The script reads local files and reports counts. Ordinary function-name mentions and poll timer starts are separate from dispatch or synthetic invocation records. A route outcome written to telemetry counts as activity even when its outcome is `skipped`. A paused deployment report records the separate decision to skip the synthetic check.
+The script reads local files and reports counts. Ordinary function-name mentions and poll timer starts are separate from dispatch or synthetic invocation records. A structured version 1.0 delivery-result record counts as activity even when its status is `skipped`. A paused deployment report records the separate decision to skip the synthetic check.
 
-`no-activity-observed` requires usable records from both sources and a verify-mode deployment report showing paused collection and a skipped synthetic check. Missing or empty sources and malformed rows give `incomplete` unless positive activity was observed. Invalid JSON stops the check. The counts describe the supplied capture only. Confirm recipient delivery and collection enablement separately.
+`no-activity-observed` requires usable records from both sources and a verify-mode deployment report showing paused collection and a skipped synthetic check. Missing sources, malformed rows or invalid result markers give `incomplete` unless positive activity was observed. Invalid JSON or duplicate members in either input file stop the check. The counts describe the supplied capture only. Confirm recipient delivery and collection enablement separately.
 
 ## End-to-end test tenant validation
 
