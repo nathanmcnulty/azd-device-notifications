@@ -119,6 +119,12 @@ function Get-NotificationConfiguration {
         try { [void][TimeZoneInfo]::FindSystemTimeZoneById($routing.quietHours.timeZone) }
         catch { throw "quietHours.timeZone is invalid: $($routing.quietHours.timeZone)" }
     }
+    foreach ($name in @('monitoredUserIds', 'monitoredGroupIds')) {
+        if ($null -eq $routing.$name) {
+            $routing | Add-Member -NotePropertyName $name -NotePropertyValue @() -Force
+        }
+    }
+
     return [pscustomobject]@{
         Routing = $routing
         UsesWebhook = $usesWebhook

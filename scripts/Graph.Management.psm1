@@ -3,7 +3,7 @@ function Get-RequiredGraphPermissionNames {
     param([Parameter(Mandatory)][object] $Routing)
 
     $names = @('AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All')
-    if (@($Routing.monitoredGroupIds).Count -gt 0) { $names += @('User.ReadBasic.All', 'GroupMember.Read.All') }
+    if (@($Routing.monitoredGroupIds | Where-Object { $null -ne $_ }).Count -gt 0) { $names += @('User.ReadBasic.All', 'GroupMember.Read.All') }
     return $names
 }
 
