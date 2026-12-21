@@ -132584,12 +132584,61 @@ var ProviderRequestError = class extends Error {
   operationId;
 };
 
+// http-body.ts
+var MAX_HTTP_BODY_BYTES = 256 * 1024;
+async function readBoundedJsonObject(request) {
+  const invalid = () => ({ response: { status: 400, jsonBody: { success: false, status: "invalid", message: "Request body must be a valid JSON object." } } });
+  const oversized = () => ({ response: { status: 413, jsonBody: { success: false, status: "invalid", message: "Request body exceeds 256 KiB." } } });
+  const length = request.headers.get("content-length");
+  if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)))) return invalid();
+  if (length !== null && Number(length) > MAX_HTTP_BODY_BYTES) {
+    void request.body?.cancel().catch(() => {
+    });
+    return oversized();
+  }
+  if (!request.body) return invalid();
+  const reader = request.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) return invalid();
+      bytes += value.byteLength;
+      if (bytes > MAX_HTTP_BODY_BYTES) {
+        void reader.cancel().catch(() => {
+        });
+        return oversized();
+      }
+      chunks.push(Buffer.from(value));
+    }
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, bytes)));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return invalid();
+    return { body: parsed };
+  } catch {
+    return invalid();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // bot.ts
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function normalizedUuid(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : void 0;
+}
+function nonemptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
 var ManagedIdentityTeamsBot = class {
   constructor(appId, tenantId, conversations, logger33) {
     this.appId = appId;
     this.conversations = conversations;
     this.logger = logger33;
+    this.tenantId = normalizedUuid(tenantId) ?? (() => {
+      throw Error("TeamsBotTenantIdInvalid");
+    })();
     const authentication = new import_botbuilder.ConfigurationBotFrameworkAuthentication({
       MicrosoftAppType: "UserAssignedMSI",
       MicrosoftAppId: appId,
@@ -132605,15 +132654,22 @@ var ManagedIdentityTeamsBot = class {
   conversations;
   logger;
   adapter;
+  tenantId;
   async sendToEntraUser(ownerObjectId, card) {
-    const reference = await this.conversations.getConversation(ownerObjectId);
-    if (!reference?.serviceUrl || !reference.conversation) throw new PermanentDeliveryError("Teams bot installation conversation unavailable");
+    const owner = normalizedUuid(ownerObjectId);
+    if (!owner) throw new PermanentDeliveryError("Teams bot installation conversation unavailable");
+    const reference = await this.conversations.getConversation(owner);
+    if (!reference || !nonemptyString(reference.serviceUrl) || reference.channelId !== "msteams" || reference.conversation?.conversationType !== "personal" || reference.conversation.isGroup === true || !nonemptyString(reference.conversation.id) || normalizedUuid(reference.conversation.tenantId) !== this.tenantId || normalizedUuid(reference.user?.aadObjectId) !== owner || !nonemptyString(reference.user?.id)) {
+      throw new PermanentDeliveryError("Teams bot installation conversation unavailable");
+    }
     await this.adapter.continueConversationAsync(this.appId, reference, async (context3) => {
       await context3.sendActivity({ attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", content: card }] });
     });
   }
   async handle(request) {
-    const body = await request.json();
+    const parsed = await readBoundedJsonObject(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body;
     const response = {
       statusCode: 200,
       headers: {},
@@ -132641,13 +132697,21 @@ var ManagedIdentityTeamsBot = class {
     });
     const webRequest = { method: request.method, headers, body };
     await this.adapter.process(webRequest, response, async (context3) => {
-      const ownerObjectId = context3.activity.from?.aadObjectId;
+      const conversation = context3.activity.conversation;
+      if (context3.activity.channelId !== "msteams" || normalizedUuid(context3.activity.channelData?.tenant?.id) !== this.tenantId || conversation?.conversationType !== "personal" || conversation.isGroup === true || conversation.tenantId !== void 0 && normalizedUuid(conversation.tenantId) !== this.tenantId) return;
+      const ownerObjectId = normalizedUuid(context3.activity.from?.aadObjectId);
       if (ownerObjectId) {
         const installationAction = context3.activity.action;
         if (context3.activity.type === "installationUpdate" && installationAction === "remove") {
           await this.conversations.deleteConversation(ownerObjectId);
         } else {
-          await this.conversations.putConversation(ownerObjectId, import_botbuilder.TurnContext.getConversationReference(context3.activity));
+          if (!nonemptyString(conversation.id) || !nonemptyString(context3.activity.from?.id) || !nonemptyString(context3.activity.serviceUrl)) return;
+          const reference = import_botbuilder.TurnContext.getConversationReference(context3.activity);
+          await this.conversations.putConversation(ownerObjectId, {
+            ...reference,
+            user: { ...reference.user, aadObjectId: ownerObjectId },
+            conversation: { ...reference.conversation, tenantId: this.tenantId }
+          });
         }
       }
     });
@@ -171172,6 +171236,7 @@ async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2
 }
 
 // index.ts
+import_functions.app.setup({ enableHttpStream: true });
 var required = (name3) => {
   const value = process.env[name3];
   if (!value) throw new Error(`${name3} must be configured`);
@@ -171259,13 +171324,9 @@ import_functions.app.http("testNotificationDelivery", {
   methods: ["POST"],
   authLevel: "function",
   handler: async (request, context3) => {
-    let input;
-    try {
-      input = await request.json();
-    } catch {
-      return { status: 400, jsonBody: { success: false, status: "invalid", message: "Request body must be valid JSON." } };
-    }
-    return runSyntheticDeliveryProof(input, {
+    const parsed = await readBoundedJsonObject(request);
+    if (parsed.response) return parsed.response;
+    return runSyntheticDeliveryProof(parsed.body, {
       graph,
       bot,
       history: state4,
