@@ -214,8 +214,9 @@ function Get-ProjectValidationDefinition {
                 $required = @(Resolve-GraphPermissionPlan -GraphServicePrincipal $graph.value[0] -RequiredNames $requiredNames)
                 $assignments = Invoke-GraphJson -Method GET `
                     -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" @graphArgs
+                $assignedRoleIds = @($assignments.value | ForEach-Object { $_.appRoleId })
                 foreach ($role in $required) {
-                    if ($role.Id -notin $assignments.value.appRoleId) {
+                    if ($role.Id -notin $assignedRoleIds) {
                         return (New-AzdCheckFailure -Code 'identity.requiredGraphRoleMissing' `
                             -Summary "The required Microsoft Graph role $($role.Name) is missing." `
                             -Expected $requiredNames `
@@ -227,7 +228,7 @@ function Get-ProjectValidationDefinition {
                 $managedNames = @('AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All', 'User.ReadBasic.All', 'GroupMember.Read.All')
                 $managed = @(Resolve-GraphPermissionPlan -GraphServicePrincipal $graph.value[0] -RequiredNames $managedNames)
                 foreach ($role in $managed | Where-Object { $_.Name -notin $requiredNames }) {
-                    if ($role.Id -in $assignments.value.appRoleId) {
+                    if ($role.Id -in $assignedRoleIds) {
                         return (New-AzdCheckFailure -Code 'identity.unnecessaryGraphRoleAssigned' `
                             -Summary "The conditional Microsoft Graph role $($role.Name) is assigned but not required." `
                             -Expected $requiredNames `

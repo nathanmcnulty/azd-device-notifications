@@ -39,8 +39,9 @@ $managedNames = @('AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All'
 $managedRoles = @(Resolve-GraphPermissionPlan -GraphServicePrincipal $graphServicePrincipal -RequiredNames $managedNames)
 $existing = Invoke-GraphJson -Method GET -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" -RetryNotFound @graphArgs
 
+$existingRoleIds = @($existing.value | ForEach-Object { $_.appRoleId })
 foreach ($item in $plan) {
-    if ($existing.value.appRoleId -contains $item.Id) {
+    if ($existingRoleIds -contains $item.Id) {
         Write-Host "Microsoft Graph permission already assigned: $($item.Name)"
         continue
     }
@@ -63,11 +64,12 @@ foreach ($permission in @('User.ReadBasic.All', 'GroupMember.Read.All')) {
 }
 
 $verified = Invoke-GraphJson -Method GET -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" -RetryNotFound @graphArgs
+$verifiedRoleIds = @($verified.value | ForEach-Object { $_.appRoleId })
 foreach ($item in $plan) {
-    if ($item.Id -notin $verified.value.appRoleId) { throw "Microsoft Graph permission verification failed: $($item.Name)." }
+    if ($item.Id -notin $verifiedRoleIds) { throw "Microsoft Graph permission verification failed: $($item.Name)." }
 }
 foreach ($item in $managedRoles | Where-Object { $_.Name -notin $permissions }) {
-    if ($item.Id -in $verified.value.appRoleId) { throw "Unneeded Microsoft Graph permission remains assigned: $($item.Name)." }
+    if ($item.Id -in $verifiedRoleIds) { throw "Unneeded Microsoft Graph permission remains assigned: $($item.Name)." }
 }
 
 if ($configuration.UsesEmail -and $env:DEVICE_NOTIFICATION_EXCHANGE_CONFIGURED -eq 'true') {
