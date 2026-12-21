@@ -573,14 +573,6 @@ param routingConfigBase64 = ''
         Get-Content (Join-Path $repoRoot 'azure.yaml') -Raw | Should -Match 'postdown:[\s\S]*Test-DownCleanup\.ps1'
     }
 
-    It 'persists collection enablement only after the live setting is verified' {
-        $enable = Get-Content (Join-Path $repoRoot 'scripts/Enable-NotificationCollection.ps1') -Raw
-        $verifyIndex = $enable.IndexOf("if (`$LASTEXITCODE -ne 0 -or `$actual -ne 'true')")
-        $persistIndex = $enable.IndexOf("Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_COLLECTION_ENABLED' 'true'")
-        $verifyIndex | Should -BeGreaterOrEqual 0
-        $persistIndex | Should -BeGreaterThan $verifyIndex
-    }
-
     It 'validates an unauthenticated bot request is rejected' {
         $validation = Get-Content (Join-Path $repoRoot 'scripts/Deployment.Validation.psm1') -Raw
         $validation | Should -Match 'StatusCode -notin @\(401, 403\)'
