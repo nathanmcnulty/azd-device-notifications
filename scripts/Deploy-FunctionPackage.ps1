@@ -12,7 +12,7 @@ foreach ($name in @('AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP', 'AZURE_FUNC
     if (-not [Environment]::GetEnvironmentVariable($name)) { throw "$name is required to deploy the Function package." }
 }
 Assert-AzdTenantContext
-Get-AzdFunctionTarget | Out-Null
+$target = Get-AzdFunctionTarget
 
 $packageRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'function-package'
 $requiredFiles = @(
@@ -29,7 +29,12 @@ foreach ($file in $requiredFiles) {
     }
 }
 
-$archivePath = Join-Path ([IO.Path]::GetTempPath()) ("device-notifications-$([guid]::NewGuid().ToString('N')).zip")
+$submissionId = [guid]::NewGuid().ToString('N')
+$archivePath = Join-Path ([IO.Path]::GetTempPath()) "device-notifications-$submissionId.zip"
+$receiptDirectory = Join-Path (Split-Path -Parent $packageRoot) 'reports/deployment-submissions'
+New-Item -ItemType Directory -Path $receiptDirectory -Force | Out-Null
+$receiptPath = Join-Path $receiptDirectory "$submissionId.json"
+$pendingReceiptPath = "$receiptPath.tmp"
 try {
     Compress-Archive -LiteralPath ($requiredFiles | ForEach-Object { Join-Path $packageRoot $_ }) `
         -DestinationPath $archivePath -CompressionLevel Optimal
@@ -41,8 +46,15 @@ try {
         --src $archivePath --build-remote false --only-show-errors
     if ($LASTEXITCODE -ne 0) { throw 'Azure Function package deployment failed.' }
 
+    [ordered]@{
+        functionResourceId = $target.id
+        submittedSha256 = $submittedHash
+        uploadCompletedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+    } | ConvertTo-Json | Set-Content -LiteralPath $pendingReceiptPath -Encoding utf8
+    Move-Item -LiteralPath $pendingReceiptPath -Destination $receiptPath
     Write-Host "Submitted Function ZIP SHA-256: $submittedHash"
 }
 finally {
     if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+    if (Test-Path -LiteralPath $pendingReceiptPath) { Remove-Item -LiteralPath $pendingReceiptPath -Force }
 }
