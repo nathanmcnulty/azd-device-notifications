@@ -128506,7 +128506,7 @@ var ManagedIdentityTeamsBot = class {
     const reference = record(
       await this.conversations.getConversation(owner)
     );
-    if (!reference || !nonemptyString(reference.serviceUrl) || reference.channelId !== "msteams" || reference.conversation?.conversationType !== "personal" || reference.conversation.isGroup === true || !nonemptyString(reference.conversation.id) || normalizedUuid(reference.conversation.tenantId) !== this.tenantId || normalizedUuid(reference.user?.aadObjectId) !== owner || !nonemptyString(reference.user?.id))
+    if (!reference || !nonemptyString(reference.serviceUrl) || reference.channelId !== "msteams" || reference.conversation?.conversationType !== "personal" || reference.conversation.isGroup === true || !nonemptyString(reference.conversation.id) || normalizedUuid(reference.conversation.tenantId) !== this.tenantId || normalizedUuid(reference.user?.aadObjectId) !== owner || !nonemptyString(reference.user?.id) || !nonemptyString(reference.bot?.id))
       throw new PermanentDeliveryError(
         "Teams bot installation conversation unavailable"
       );
@@ -128517,6 +128517,13 @@ var ManagedIdentityTeamsBot = class {
       });
       const message2 = {
         type: "message",
+        from: { id: reference.bot.id, role: "bot" },
+        conversation: {
+          id: reference.conversation.id,
+          conversationType: "personal",
+          isGroup: false,
+          tenantId: this.tenantId
+        },
         attachments: [
           {
             contentType: "application/vnd.microsoft.card.adaptive",
@@ -128561,6 +128568,7 @@ var ManagedIdentityTeamsBot = class {
     const activityTenant = record(channelData?.tenant);
     const conversation = record(activity?.conversation);
     const from = record(activity?.from);
+    const recipient = record(activity?.recipient);
     if (activity?.channelId !== "msteams" || normalizedUuid(activityTenant?.id) !== this.tenantId || conversation?.conversationType !== "personal" || conversation.isGroup === true || conversation.tenantId !== void 0 && normalizedUuid(conversation.tenantId) !== this.tenantId)
       return;
     const ownerObjectId = normalizedUuid(from?.aadObjectId);
@@ -128569,7 +128577,7 @@ var ManagedIdentityTeamsBot = class {
       await this.conversations.deleteConversation(ownerObjectId, conversation.id, this.tenantId);
       return;
     }
-    if (!nonemptyString(from?.id) || !nonemptyString(activity.serviceUrl))
+    if (!nonemptyString(from?.id) || !nonemptyString(recipient?.id) || !nonemptyString(activity.serviceUrl))
       return;
     const reference = record(context3.ref) ?? {};
     const referenceConversation = record(reference.conversation) ?? {};
@@ -128578,6 +128586,7 @@ var ManagedIdentityTeamsBot = class {
       ...reference,
       channelId: "msteams",
       serviceUrl: activity.serviceUrl,
+      bot: { id: recipient.id, role: "bot" },
       user: { ...referenceUser, id: from.id, aadObjectId: ownerObjectId },
       conversation: {
         ...referenceConversation,

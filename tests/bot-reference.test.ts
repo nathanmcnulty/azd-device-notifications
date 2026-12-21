@@ -124,6 +124,7 @@ for (const scope of [
   "conversation-tenant-malformed",
   "missing-conversation-id",
   "missing-user-id",
+  "missing-bot-id",
   "missing-service-url",
 ]) {
   test(`simulated authenticated capture rejects ${scope} before storage`, async () => {
@@ -141,6 +142,7 @@ for (const scope of [
       message.conversation.tenantId = "invalid";
     if (scope === "missing-conversation-id") message.conversation.id = "";
     if (scope === "missing-user-id") message.from.id = "";
+    if (scope === "missing-bot-id") message.recipient.id = "";
     if (scope === "missing-service-url") message.serviceUrl = "";
     const f = fixture();
     assert.equal((await f.bot.handle(input(message))).status, 200);
@@ -183,6 +185,8 @@ test("captured reference is passed to the fake Teams API as an Adaptive Card", a
   assert.equal(f.sdk.sent[0].serviceUrl, "https://example.invalid");
   assert.deepEqual(JSON.parse(JSON.stringify(f.sdk.sent[0].activity)), {
     type: "message",
+    from: { id: "fixture-bot", role: "bot" },
+    conversation: reference().conversation,
     attachments: [
       {
         contentType: "application/vnd.microsoft.card.adaptive",
@@ -203,6 +207,7 @@ for (const scope of [
   "contradictory-group",
   "empty-url",
   "malformed-id",
+  "missing-bot-id",
 ]) {
   test(`stored ${scope} reference cannot reach provider or change storage`, async () => {
     const stored = reference();
@@ -217,6 +222,7 @@ for (const scope of [
     if (scope === "group") stored.conversation.conversationType = "groupChat";
     if (scope === "contradictory-group") stored.conversation.isGroup = true;
     if (scope === "empty-url") stored.serviceUrl = " ";
+    if (scope === "missing-bot-id") stored.bot.id = "";
     if (scope === "malformed-id")
       (stored.conversation as unknown as { id: unknown }).id = 42;
     const f = fixture(scope === "missing" ? undefined : stored);

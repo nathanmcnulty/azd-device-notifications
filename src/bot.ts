@@ -133,7 +133,8 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
       !nonemptyString(reference.conversation.id) ||
       normalizedUuid(reference.conversation.tenantId) !== this.tenantId ||
       normalizedUuid(reference.user?.aadObjectId) !== owner ||
-      !nonemptyString(reference.user?.id)
+      !nonemptyString(reference.user?.id) ||
+      !nonemptyString(reference.bot?.id)
     )
       throw new PermanentDeliveryError(
         "Teams bot installation conversation unavailable",
@@ -144,8 +145,15 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
       const client = this.app.api.fromServiceUrl({
         serviceUrl: reference.serviceUrl,
       });
-      const message: IMessageActivityInput = {
+      const message: IMessageActivityInput & Pick<Activity, "from" | "conversation"> = {
         type: "message",
+        from: { id: reference.bot.id, role: "bot" },
+        conversation: {
+          id: reference.conversation.id,
+          conversationType: "personal",
+          isGroup: false,
+          tenantId: this.tenantId,
+        },
         attachments: [
           {
             contentType: "application/vnd.microsoft.card.adaptive",
@@ -195,6 +203,7 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
     const activityTenant = record(channelData?.tenant);
     const conversation = record(activity?.conversation);
     const from = record(activity?.from);
+    const recipient = record(activity?.recipient);
     if (
       activity?.channelId !== "msteams" ||
       normalizedUuid(activityTenant?.id) !== this.tenantId ||
@@ -216,6 +225,7 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
     }
     if (
       !nonemptyString(from?.id) ||
+      !nonemptyString(recipient?.id) ||
       !nonemptyString(activity.serviceUrl)
     )
       return;
@@ -227,6 +237,7 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
       ...reference,
       channelId: "msteams",
       serviceUrl: activity.serviceUrl,
+      bot: { id: recipient.id, role: "bot" },
       user: { ...referenceUser, id: from.id, aadObjectId: ownerObjectId },
       conversation: {
         ...referenceConversation,

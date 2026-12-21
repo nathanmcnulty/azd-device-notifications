@@ -1,6 +1,7 @@
 import { HttpRequest } from "@azure/functions";
 import { describe, expect, it, vi } from "vitest";
 import { ConfidentialClientApplication, ManagedIdentityApplication } from "../src/node_modules/@azure/msal-node";
+import { App } from "../src/node_modules/@microsoft/teams.apps";
 import { ManagedIdentityTeamsBot } from "../src/bot.js";
 import { MAX_HTTP_BODY_BYTES } from "../src/http-body.js";
 import { createTestTeamsApp } from "./teams-app-fixture.js";
@@ -39,6 +40,70 @@ function repository() {
 }
 
 const logger = { info() {}, warn() {}, error() {} };
+
+describe("Teams proactive delivery request", () => {
+  it("serializes the stored sender and conversation through the locked SDK client", async () => {
+    const serviceUrl = "https://example.invalid/fixture";
+    const conversation = { ...message.conversation, tenantId: tenant };
+    const sender = { id: message.recipient.id, role: "bot" };
+    const card = { type: "AdaptiveCard", version: "1.5", body: [] };
+    const wire: unknown[] = [];
+    const app = new App({
+      clientId: appId,
+      tenantId: tenant,
+      managedIdentityClientId: appId,
+      clientSecret: "",
+      client: {
+        interceptors: [{
+          request({ config }) {
+            config.adapter = async (request) => {
+              wire.push({
+                url: request.url,
+                method: request.method,
+                authorization: request.headers.get("Authorization"),
+                body: JSON.parse(request.data as string),
+              });
+              return {
+                config: request, data: { id: "synthetic-activity" },
+                status: 200, statusText: "OK", headers: {},
+              };
+            };
+            return config;
+          },
+        }],
+      },
+    });
+    const token = vi.spyOn(app.tokenProvider, "getAppToken").mockResolvedValue({
+      appId, tenantId: tenant, serviceUrl, from: "bot", fromId: appId,
+      isExpired: () => false, toString: () => "fixture-token",
+    });
+    try {
+      const bot = new ManagedIdentityTeamsBot(appId, tenant, {
+        ...repository(),
+        async getConversation(id) {
+          expect(id).toBe(owner);
+          return {
+            channelId: "msteams", serviceUrl, conversation,
+            bot: { id: message.recipient.id }, user: message.from,
+          };
+        },
+      }, logger, app);
+      await bot.sendToEntraUser(owner.toUpperCase(), card);
+      expect(token).toHaveBeenCalledTimes(1);
+      expect(wire).toEqual([{
+        url: `${serviceUrl}/v3/conversations/${conversation.id}/activities`,
+        method: "post",
+        authorization: "Bearer fixture-token",
+        body: {
+          type: "message", from: sender, conversation,
+          attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", content: card }],
+        },
+      }]);
+    } finally {
+      token.mockRestore();
+    }
+  });
+});
 
 describe("Teams endpoint before SDK authentication", () => {
   it("uses the configured managed identity and propagates failure without falling back", async () => {
