@@ -7,6 +7,24 @@ BeforeAll {
         $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $reportPath
         & $script:telemetryTest -TelemetryPath $telemetryPath -DeploymentReportPath $reportPath
     }
+
+    function New-SkippedTelemetryResult {
+        @{
+            schemaVersion = '1.0'
+            eventId = 'synthetic-private-value'
+            eventType = 'entra.device.registered'
+            correlationId = 'synthetic-correlation'
+            idempotencyKey = 'a' * 64
+            route = @{ id = 'admin-teams-workflow'; audience = 'admin'; transport = 'teams.workflowWebhook' }
+            status = 'skipped'
+            attempt = 0
+            recordedAt = '2025-01-01T00:00:00Z'
+            isTest = $true
+            environment = @{ name = 'synthetic-fixture'; tenantId = '11111111-1111-4111-8111-111111111111' }
+            evidence = @{}
+            skipReason = 'concurrentDelivery'
+        }
+    }
 }
 
 Describe 'Offline paused notification telemetry' {
@@ -77,7 +95,8 @@ Describe 'Offline paused notification telemetry' {
     }
 
     It 'counts a structured skipped result as observed activity without returning the log body' {
-        $capture.traces += @{ Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"skipped","eventId":"synthetic-private-value"}' }
+        $routeResult = New-SkippedTelemetryResult
+        $capture.traces += @{ Message = 'AZD_NOTIFICATION_DELIVERY_RESULT ' + (ConvertTo-Json $routeResult -Depth 10 -Compress) }
 
         $result = Invoke-TelemetryFixture
 
@@ -116,8 +135,29 @@ Describe 'Offline paused notification telemetry' {
         @{ Suffix = 'no suffix'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT' }
         @{ Suffix = 'an unsupported status'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"other"}' }
         @{ Suffix = 'duplicate fields'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"other","status":"skipped"}' }
+        @{ Suffix = 'only version and status'; Message = 'AZD_NOTIFICATION_DELIVERY_RESULT {"schemaVersion":"1.0","status":"skipped"}' }
     ) {
         $capture.traces += @{ Message = $Message }
+
+        $result = Invoke-TelemetryFixture
+
+        $result.status | Should -BeExactly 'incomplete'
+        $result.tracesAvailable | Should -BeFalse
+        $result.traces.deliveryResults | Should -Be 0
+    }
+
+    It 'rejects a result with <Defect> under the embedded delivery schema' -ForEach @(
+        @{ Defect = 'no conditional skip reason' }
+        @{ Defect = 'an invalid transport namespace' }
+    ) {
+        $routeResult = New-SkippedTelemetryResult
+        if ($Defect -eq 'no conditional skip reason') {
+            $routeResult.Remove('skipReason')
+        }
+        else {
+            $routeResult.route.transport = 'unqualified'
+        }
+        $capture.traces += @{ Message = 'AZD_NOTIFICATION_DELIVERY_RESULT ' + (ConvertTo-Json $routeResult -Depth 10 -Compress) }
 
         $result = Invoke-TelemetryFixture
 

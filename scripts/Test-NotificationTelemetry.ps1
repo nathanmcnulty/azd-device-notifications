@@ -26,7 +26,7 @@ function Assert-UniqueJsonMembers {
     }
 }
 
-function ConvertFrom-EvidenceObject {
+function Assert-EvidenceObjectJson {
     param([string] $Json, [string] $Label)
 
     try {
@@ -40,7 +40,6 @@ function ConvertFrom-EvidenceObject {
             throw "$Label must contain a JSON object."
         }
         Assert-UniqueJsonMembers $document.RootElement
-        return ConvertFrom-Json -InputObject $Json -AsHashtable -NoEnumerate -Depth 80 -DateKind String
     }
     finally {
         $document.Dispose()
@@ -57,7 +56,8 @@ function Read-EvidenceObject {
     catch {
         throw "$Label must contain a readable JSON object."
     }
-    return ConvertFrom-EvidenceObject $json $Label
+    Assert-EvidenceObjectJson $json $Label
+    return ConvertFrom-Json -InputObject $json -AsHashtable -NoEnumerate -Depth 80 -DateKind String
 }
 
 $telemetry = Read-EvidenceObject $TelemetryPath 'Telemetry export'
@@ -68,6 +68,7 @@ $requests = $telemetry['requests']
 $traceAvailable = $traces -is [array] -and $traces.Count -gt 0
 $requestAvailable = $requests -is [array] -and $requests.Count -gt 0
 $deliveryMarker = 'AZD_NOTIFICATION_DELIVERY_RESULT'
+$deliverySchema = Join-Path $PSScriptRoot '../contracts/notifications/notification-delivery-result.schema.json'
 
 $traceCounts = [ordered]@{
     rows = 0
@@ -93,10 +94,10 @@ if ($traces -is [array]) {
         if ($message.Contains('Functions.testNotificationDelivery', $ordinal)) { $traceCounts.syntheticMentions++ }
         if ($message.StartsWith("$deliveryMarker ", $ordinal) -or [string]::Equals($message, $deliveryMarker, $ordinal)) {
             try {
-                $result = ConvertFrom-EvidenceObject ($message.Substring($deliveryMarker.Length)) 'Delivery result'
-                if ($result['schemaVersion'] -isnot [string] -or -not [string]::Equals($result['schemaVersion'], '1.0', $ordinal) -or
-                    $result['status'] -isnot [string] -or $result['status'] -cnotmatch '\A(?:succeeded|alreadyDelivered|skipped|failed)\z') {
-                    throw 'Delivery result schema version or status is invalid.'
+                $resultJson = $message.Substring($deliveryMarker.Length)
+                Assert-EvidenceObjectJson $resultJson 'Delivery result'
+                if (-not (Test-Json -Json $resultJson -SchemaFile $deliverySchema -ErrorAction Stop)) {
+                    throw 'Delivery result did not match the embedded notification contract.'
                 }
                 $traceCounts.deliveryResults++
             }
