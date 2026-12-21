@@ -39,7 +39,12 @@ $managedNames = @('AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All'
 $managedRoles = @(Resolve-GraphPermissionPlan -GraphServicePrincipal $graphServicePrincipal -RequiredNames $managedNames)
 $existing = Invoke-GraphJson -Method GET -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" -RetryNotFound @graphArgs
 
-$existingRoleIds = @($existing.value | ForEach-Object { $_.appRoleId })
+$graphAssignmentScope = @{
+    GraphResourceId = $graphServicePrincipal.id
+    WorkloadPrincipalId = $env:AZURE_WORKLOAD_PRINCIPAL_ID
+}
+$existingGraphAssignments = @(Select-GraphResourceRoleAssignments -Response $existing @graphAssignmentScope)
+$existingRoleIds = @($existingGraphAssignments | ForEach-Object { $_.appRoleId })
 foreach ($item in $plan) {
     if ($existingRoleIds -contains $item.Id) {
         Write-Host "Microsoft Graph permission already assigned: $($item.Name)"
@@ -56,7 +61,7 @@ foreach ($item in $plan) {
 foreach ($permission in @('User.ReadBasic.All', 'GroupMember.Read.All')) {
     if ($permissions -contains $permission) { continue }
     $role = $managedRoles | Where-Object Name -eq $permission
-    $assignment = @($existing.value | Where-Object { $_.appRoleId -eq $role.Id })
+    $assignment = @($existingGraphAssignments | Where-Object { $_.appRoleId -eq $role.Id })
     foreach ($item in $assignment) {
         Invoke-GraphJson -Method DELETE -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments/$($item.id)" @graphArgs | Out-Null
         Write-Host "Removed unneeded Microsoft Graph permission: $permission"
@@ -64,7 +69,8 @@ foreach ($permission in @('User.ReadBasic.All', 'GroupMember.Read.All')) {
 }
 
 $verified = Invoke-GraphJson -Method GET -Uri "/servicePrincipals/$($env:AZURE_WORKLOAD_PRINCIPAL_ID)/appRoleAssignments?`$top=999" -RetryNotFound @graphArgs
-$verifiedRoleIds = @($verified.value | ForEach-Object { $_.appRoleId })
+$verifiedGraphAssignments = @(Select-GraphResourceRoleAssignments -Response $verified @graphAssignmentScope)
+$verifiedRoleIds = @($verifiedGraphAssignments | ForEach-Object { $_.appRoleId })
 foreach ($item in $plan) {
     if ($item.Id -notin $verifiedRoleIds) { throw "Microsoft Graph permission verification failed: $($item.Name)." }
 }
