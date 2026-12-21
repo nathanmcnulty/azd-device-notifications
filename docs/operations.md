@@ -73,6 +73,18 @@ Installing the app is not delivery proof. A missing conversation reference makes
 
 Graph `202 Accepted` is not final-delivery proof. Check Exchange message trace when acceptance succeeds but the message does not arrive.
 
+## Review paused-host telemetry offline
+
+Use already-exported evidence from the same verified Function App and observation window. Project `AppTraces` records to `Message` and `AppRequests` records to `Name` and `OperationName`. Save the projected arrays as `traces` and `requests` in one JSON object. Keep the capture scope and original timestamps with the evidence. The [synthetic fixture](../tests/fixtures/paused-notification-telemetry.json) shows the input shape.
+
+```powershell
+./scripts/Test-NotificationTelemetry.ps1 -TelemetryPath ./capture.json -DeploymentReportPath ./reports/deployment-validation.json | ConvertTo-Json -Depth 5
+```
+
+The script reads local files and reports counts. Ordinary function-name mentions and poll timer starts are separate from dispatch or synthetic invocation records. A route outcome written to telemetry counts as activity even when its outcome is `skipped`. A paused deployment report records the separate decision to skip the synthetic check.
+
+`no-activity-observed` requires usable records from both sources and a verify-mode deployment report showing paused collection and a skipped synthetic check. Missing or empty sources and malformed rows give `incomplete` unless positive activity was observed. Invalid JSON stops the check. The counts describe the supplied capture only. Confirm recipient delivery and collection enablement separately.
+
 ## End-to-end test tenant validation
 
 Start with `DEVICE_NOTIFICATION_SCOPE_MODE=selected` and dedicated test identities or a test group.
