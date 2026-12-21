@@ -207,6 +207,17 @@ Describe 'Configuration validation' {
         $result.UsesTeamsDm | Should -BeTrue
     }
 
+    It 'treats omitted monitored user and group lists as empty' {
+        $routesOnly = $routing | ConvertFrom-Json
+        $routesOnly.PSObject.Properties.Remove('monitoredUserIds')
+        $routesOnly.PSObject.Properties.Remove('monitoredGroupIds')
+        $result = Get-NotificationConfiguration -RoutingJson ($routesOnly | ConvertTo-Json -Depth 10 -Compress) `
+            -EntraPollSchedule '0 */5 * * * *' -IntunePollSchedule '30 */15 * * * *' `
+            -EnrollmentLookbackHours 0 -AuditOverlapMinutes 15
+        @($result.Routing.monitoredUserIds).Count | Should -Be 0
+        @($result.Routing.monitoredGroupIds).Count | Should -Be 0
+    }
+
     It 'rejects an enabled webhook route without a destination' {
         $webhookRouting = $routing.Replace('"admin":[]', '"admin":["teamsWebhook"]')
         { Get-NotificationConfiguration -RoutingJson $webhookRouting -EntraPollSchedule '0 */5 * * * *' `
@@ -264,12 +275,16 @@ Describe 'Configuration validation' {
 Describe 'Graph permission planning' {
     BeforeAll { Import-Module (Join-Path $repoRoot 'scripts/Graph.Management.psm1') -Force }
 
-    It 'adds the documented permission pair only for group scope' {
-        $none = Get-RequiredGraphPermissionNames -Routing ([pscustomobject]@{ monitoredGroupIds = @() })
-        $group = Get-RequiredGraphPermissionNames -Routing ([pscustomobject]@{ monitoredGroupIds = @('11111111-1111-4111-8111-111111111111') })
-        $none | Should -Not -Contain 'User.ReadBasic.All'
-        $group | Should -Contain 'User.ReadBasic.All'
-        $group | Should -Contain 'GroupMember.Read.All'
+    It 'generates the exact role list for <scope> monitored groups' -ForEach @(
+        @{ scope = 'unset'; routingJson = '{}'; includesGroupRoles = $false }
+        @{ scope = 'empty'; routingJson = '{"monitoredGroupIds":[]}'; includesGroupRoles = $false }
+        @{ scope = 'singleton'; routingJson = '{"monitoredGroupIds":["11111111-1111-4111-8111-111111111111"]}'; includesGroupRoles = $true }
+        @{ scope = 'multiple'; routingJson = '{"monitoredGroupIds":["11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"]}'; includesGroupRoles = $true }
+    ) {
+        $expected = @('AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All')
+        if ($includesGroupRoles) { $expected += @('User.ReadBasic.All', 'GroupMember.Read.All') }
+        $actual = @(Get-RequiredGraphPermissionNames -Routing ($routingJson | ConvertFrom-Json))
+        ($actual -join ',') | Should -BeExactly ($expected -join ',')
     }
 
     It 'fails the complete plan when any role cannot be pre-resolved' {
