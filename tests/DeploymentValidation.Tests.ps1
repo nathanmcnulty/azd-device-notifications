@@ -80,6 +80,7 @@ Describe 'Deployment validation adapter' {
     It 'gates delivery and proof on actual Graph role validation (<failureCode>)' -ForEach @(
         @{ failureCode = 'identity.graphRoleQueryFailed'; assignment = 'denied' }
         @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'missing' }
+        @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'empty' }
         @{ failureCode = ''; assignment = 'authorized' }
     ) {
         InModuleScope Deployment.Validation -Parameters @{ failureCode = $failureCode; assignment = $assignment } {
@@ -113,6 +114,7 @@ Describe 'Deployment validation adapter' {
                 Mock Invoke-GraphJson {
                     if ($Uri -like '*/appRoleAssignments?*') {
                         if ($assignment -eq 'denied') { throw 'Simulated Graph authorization denial' }
+                        if ($assignment -eq 'empty') { return [pscustomobject]@{ value = @() } }
                         $assigned = @(@{ appRoleId = 'audit' })
                         if ($assignment -eq 'authorized') { $assigned += @{ appRoleId = 'devices' } }
                         return @{ value = $assigned }
