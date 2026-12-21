@@ -175,27 +175,50 @@ describe("conversation identity boundaries", () => {
       async getEntity(_partitionKey: string, rowKey: string) {
         const value = rows.get(rowKey);
         if (value === undefined) throw Object.assign(new Error("missing"), { statusCode: 404 });
-        return { value };
+        return { value, etag: '"recorded-version"' };
       },
       async upsertEntity(entity: { rowKey: string; value: string }) {
         rows.set(entity.rowKey, entity.value);
       },
-      async deleteEntity(_partitionKey: string, rowKey: string) {
+      async deleteEntity(_partitionKey: string, rowKey: string, options: { etag: string }) {
+        expect(options.etag).toBe('"recorded-version"');
         if (!rows.delete(rowKey)) throw Object.assign(new Error("missing"), { statusCode: 404 });
       }
     };
     const repository = repositoryWithState(state);
     const owner = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     const foreignOwner = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const reference = { user: { aadObjectId: owner }, conversation: { id: "current", tenantId: "tenant" } };
 
     await repository.putConversation(foreignOwner, { conversation: "foreign" });
     expect(await repository.getConversation(owner)).toBeUndefined();
-    await repository.putConversation(owner, { conversation: "owner" });
-    expect(await repository.getConversation(owner)).toEqual({ conversation: "owner" });
+    await repository.putConversation(owner, reference);
+    expect(await repository.getConversation(owner)).toEqual(reference);
     expect(await repository.getConversation(foreignOwner)).toEqual({ conversation: "foreign" });
 
-    await repository.deleteConversation(owner);
+    await repository.deleteConversation(owner, "previous", "tenant");
+    await repository.deleteConversation(owner, "current", "other-tenant");
+    expect(await repository.getConversation(owner)).toEqual(reference);
+    await repository.deleteConversation(owner, "current", "tenant");
     expect(await repository.getConversation(owner)).toBeUndefined();
     expect(await repository.getConversation(foreignOwner)).toEqual({ conversation: "foreign" });
+  });
+
+  it("preserves a replacement when the matching row changed before conditional deletion", async () => {
+    const reference = { user: { aadObjectId: "owner" }, conversation: { id: "previous", tenantId: "tenant" } };
+    let current: typeof reference | undefined = { ...reference, conversation: { ...reference.conversation, id: "current" } };
+    let calls = 0;
+    const repository = repositoryWithState({
+      async getEntity() { return { value: JSON.stringify(reference), etag: '"initial"' }; },
+      async deleteEntity(partition: string, row: string, options: { etag: string }) {
+        calls++;
+        expect([partition, row, options.etag]).toEqual(["conversation", "owner", '"initial"']);
+        if (options.etag !== '"replacement"') throw Object.assign(new Error("changed"), { statusCode: 412 });
+        current = undefined;
+      }
+    });
+    await expect(repository.deleteConversation("owner", "previous", "tenant")).resolves.toBeUndefined();
+    expect(calls).toBe(1);
+    expect(current?.conversation.id).toBe("current");
   });
 });
