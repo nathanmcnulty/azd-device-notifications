@@ -81,6 +81,9 @@ Describe 'Deployment validation adapter' {
         @{ failureCode = 'identity.graphRoleQueryFailed'; assignment = 'denied' }
         @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'missing' }
         @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'empty' }
+        @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'foreign-resource' }
+        @{ failureCode = 'identity.requiredGraphRoleMissing'; assignment = 'foreign-principal' }
+        @{ failureCode = 'identity.graphRoleQueryFailed'; assignment = 'paged' }
         @{ failureCode = ''; assignment = 'authorized' }
     ) {
         InModuleScope Deployment.Validation -Parameters @{ failureCode = $failureCode; assignment = $assignment } {
@@ -91,6 +94,7 @@ Describe 'Deployment validation adapter' {
                 AZURE_FUNCTION_APP_URL = 'https://notification-test.invalid'
                 AZURE_FUNCTION_APP_NAME = 'notification-test'
                 AZURE_WORKLOAD_CLIENT_ID = '22222222-2222-4222-8222-222222222222'
+                AZURE_WORKLOAD_PRINCIPAL_ID = '33333333-3333-4333-8333-333333333333'
                 DEVICE_NOTIFICATION_ROUTING_JSON = '{}'
                 ENTRA_POLL_SCHEDULE = '0 */5 * * * *'
                 INTUNE_POLL_SCHEDULE = '30 */15 * * * *'
@@ -115,11 +119,18 @@ Describe 'Deployment validation adapter' {
                     if ($Uri -like '*/appRoleAssignments?*') {
                         if ($assignment -eq 'denied') { throw 'Simulated Graph authorization denial' }
                         if ($assignment -eq 'empty') { return [pscustomobject]@{ value = @() } }
-                        $assigned = @(@{ appRoleId = 'audit' })
-                        if ($assignment -eq 'authorized') { $assigned += @{ appRoleId = 'devices' } }
+                        $assigned = @(@{ appRoleId = 'audit'; resourceId = 'graph'; principalId = $env:AZURE_WORKLOAD_PRINCIPAL_ID })
+                        if ($assignment -eq 'paged') {
+                            return [pscustomobject]@{ value = $assigned; '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' }
+                        }
+                        if ($assignment -in @('authorized', 'foreign-resource', 'foreign-principal')) {
+                            $resourceId = if ($assignment -eq 'foreign-resource') { 'other' } else { 'graph' }
+                            $principalId = if ($assignment -eq 'foreign-principal') { 'other' } else { $env:AZURE_WORKLOAD_PRINCIPAL_ID }
+                            $assigned += @{ appRoleId = 'devices'; resourceId = $resourceId; principalId = $principalId }
+                        }
                         return @{ value = $assigned }
                     }
-                    @{ value = @(@{ appRoles = $roles }) }
+                    @{ value = @(@{ id = 'graph'; appRoles = $roles }) }
                 }
                 Mock Import-Module {}
                 Mock Get-AzdEnvironmentValue {}

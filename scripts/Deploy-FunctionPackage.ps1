@@ -29,12 +29,20 @@ foreach ($file in $requiredFiles) {
     }
 }
 
-$archivePath = Join-Path $packageRoot 'device-notifications.zip'
-if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
-Compress-Archive -Path ($requiredFiles | ForEach-Object { Join-Path $packageRoot $_ }) -DestinationPath $archivePath -CompressionLevel Optimal
+$archivePath = Join-Path ([IO.Path]::GetTempPath()) ("device-notifications-$([guid]::NewGuid().ToString('N')).zip")
+try {
+    Compress-Archive -LiteralPath ($requiredFiles | ForEach-Object { Join-Path $packageRoot $_ }) `
+        -DestinationPath $archivePath -CompressionLevel Optimal
+    $submittedHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-Write-Host 'Deploying the reviewed Function package included with this repository (remote build disabled)...'
-& az functionapp deployment source config-zip --subscription $env:AZURE_SUBSCRIPTION_ID `
-    --resource-group $env:AZURE_RESOURCE_GROUP --name $env:AZURE_FUNCTION_APP_NAME `
-    --src $archivePath --build-remote false --only-show-errors
-if ($LASTEXITCODE -ne 0) { throw 'Azure Function package deployment failed.' }
+    Write-Host 'Deploying the reviewed Function package included with this repository (remote build disabled)...'
+    & az functionapp deployment source config-zip --subscription $env:AZURE_SUBSCRIPTION_ID `
+        --resource-group $env:AZURE_RESOURCE_GROUP --name $env:AZURE_FUNCTION_APP_NAME `
+        --src $archivePath --build-remote false --only-show-errors
+    if ($LASTEXITCODE -ne 0) { throw 'Azure Function package deployment failed.' }
+
+    Write-Host "Submitted Function ZIP SHA-256: $submittedHash"
+}
+finally {
+    if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+}

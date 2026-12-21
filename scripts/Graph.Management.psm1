@@ -19,6 +19,25 @@ function Resolve-GraphPermissionPlan {
     return @($plan)
 }
 
+function Select-GraphResourceRoleAssignments {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object] $Response,
+        [Parameter(Mandatory)][string] $GraphResourceId,
+        [Parameter(Mandatory)][string] $WorkloadPrincipalId
+    )
+
+    if ($Response.value -isnot [System.Collections.IList]) {
+        throw 'Graph role assignment response has no assignment array.'
+    }
+    if ($Response.'@odata.nextLink') {
+        throw 'Graph role assignments were paginated. Refusing to use a partial assignment list.'
+    }
+    $Response.value | Where-Object {
+        $_.resourceId -eq $GraphResourceId -and $_.principalId -eq $WorkloadPrincipalId
+    }
+}
+
 function Invoke-GraphJson {
     [CmdletBinding()]
     param(
@@ -51,4 +70,4 @@ function Invoke-GraphJson {
     }
 }
 
-Export-ModuleMember -Function Get-RequiredGraphPermissionNames, Resolve-GraphPermissionPlan, Invoke-GraphJson
+Export-ModuleMember -Function Get-RequiredGraphPermissionNames, Resolve-GraphPermissionPlan, Select-GraphResourceRoleAssignments, Invoke-GraphJson
