@@ -90,12 +90,12 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
         || conversation?.conversationType !== "personal" || conversation.isGroup === true
         || (conversation.tenantId !== undefined && normalizedUuid(conversation.tenantId) !== this.tenantId)) return;
       const ownerObjectId = normalizedUuid(context.activity.from?.aadObjectId);
-      if (ownerObjectId) {
+      if (ownerObjectId && nonemptyString(conversation.id)) {
         const installationAction = (context.activity as { action?: string }).action;
         if (context.activity.type === "installationUpdate" && installationAction === "remove") {
-          await this.conversations.deleteConversation(ownerObjectId);
+          await this.conversations.deleteConversation(ownerObjectId, conversation.id, this.tenantId);
         } else {
-          if (!nonemptyString(conversation.id) || !nonemptyString(context.activity.from?.id) || !nonemptyString(context.activity.serviceUrl)) return;
+          if (!nonemptyString(context.activity.from?.id) || !nonemptyString(context.activity.serviceUrl)) return;
           const reference = TurnContext.getConversationReference(context.activity);
           await this.conversations.putConversation(ownerObjectId, {
             ...reference,

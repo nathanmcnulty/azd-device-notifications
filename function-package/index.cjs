@@ -132700,12 +132700,12 @@ var ManagedIdentityTeamsBot = class {
       const conversation = context3.activity.conversation;
       if (context3.activity.channelId !== "msteams" || normalizedUuid(context3.activity.channelData?.tenant?.id) !== this.tenantId || conversation?.conversationType !== "personal" || conversation.isGroup === true || conversation.tenantId !== void 0 && normalizedUuid(conversation.tenantId) !== this.tenantId) return;
       const ownerObjectId = normalizedUuid(context3.activity.from?.aadObjectId);
-      if (ownerObjectId) {
+      if (ownerObjectId && nonemptyString(conversation.id)) {
         const installationAction = context3.activity.action;
         if (context3.activity.type === "installationUpdate" && installationAction === "remove") {
-          await this.conversations.deleteConversation(ownerObjectId);
+          await this.conversations.deleteConversation(ownerObjectId, conversation.id, this.tenantId);
         } else {
-          if (!nonemptyString(conversation.id) || !nonemptyString(context3.activity.from?.id) || !nonemptyString(context3.activity.serviceUrl)) return;
+          if (!nonemptyString(context3.activity.from?.id) || !nonemptyString(context3.activity.serviceUrl)) return;
           const reference = import_botbuilder.TurnContext.getConversationReference(context3.activity);
           await this.conversations.putConversation(ownerObjectId, {
             ...reference,
@@ -171035,11 +171035,16 @@ var AzureStateRepository = class {
     await this.ready;
     await this.state.upsertEntity({ partitionKey: "conversation", rowKey: ownerObjectId, value: JSON.stringify(reference) }, "Replace");
   }
-  async deleteConversation(ownerObjectId) {
+  async deleteConversation(ownerObjectId, conversationId, tenantId) {
     await this.ready;
-    await this.state.deleteEntity("conversation", ownerObjectId).catch((error) => {
-      if (typeof error !== "object" || error === null || !("statusCode" in error) || error.statusCode !== 404) throw error;
-    });
+    try {
+      const entity = await this.state.getEntity("conversation", ownerObjectId);
+      const reference = JSON.parse(entity.value);
+      if (reference?.user?.aadObjectId !== ownerObjectId || reference.conversation?.id !== conversationId || reference.conversation?.tenantId !== tenantId || !entity.etag || entity.etag.trim() === "" || entity.etag.trim() === "*") return;
+      await this.state.deleteEntity("conversation", ownerObjectId, { etag: entity.etag });
+    } catch (error) {
+      if (!hasStatus(error, 404) && !hasStatus(error, 412)) throw error;
+    }
   }
   async reserve(fingerprint, event) {
     await this.ready;

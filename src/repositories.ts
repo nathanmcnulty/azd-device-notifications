@@ -117,11 +117,21 @@ export class AzureStateRepository implements WatermarkRepository, SnapshotReposi
     await this.state.upsertEntity({ partitionKey: "conversation", rowKey: ownerObjectId, value: JSON.stringify(reference) }, "Replace");
   }
 
-  async deleteConversation(ownerObjectId: string): Promise<void> {
+  async deleteConversation(ownerObjectId: string, conversationId: string, tenantId: string): Promise<void> {
     await this.ready;
-    await this.state.deleteEntity("conversation", ownerObjectId).catch((error) => {
-      if (typeof error !== "object" || error === null || !("statusCode" in error) || (error as { statusCode?: number }).statusCode !== 404) throw error;
-    });
+    try {
+      const entity = await this.state.getEntity<ValueEntity>("conversation", ownerObjectId);
+      const reference = JSON.parse(entity.value) as {
+        user?: { aadObjectId?: unknown };
+        conversation?: { id?: unknown; tenantId?: unknown };
+      } | null;
+      if (reference?.user?.aadObjectId !== ownerObjectId ||
+        reference.conversation?.id !== conversationId || reference.conversation?.tenantId !== tenantId ||
+        !entity.etag || entity.etag.trim() === "" || entity.etag.trim() === "*") return;
+      await this.state.deleteEntity("conversation", ownerObjectId, { etag: entity.etag });
+    } catch (error) {
+      if (!hasStatus(error, 404) && !hasStatus(error, 412)) throw error;
+    }
   }
 
   async reserve(fingerprint: string, event: DeviceEvent): Promise<"reserved" | "published" | "pending"> {

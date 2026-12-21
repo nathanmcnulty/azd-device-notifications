@@ -62,7 +62,7 @@ export interface SnapshotRepository {
 export interface ConversationRepository {
   getConversation(ownerObjectId: string): Promise<unknown | undefined>;
   putConversation(ownerObjectId: string, reference: unknown): Promise<void>;
-  deleteConversation(ownerObjectId: string): Promise<void>;
+  deleteConversation(ownerObjectId: string, conversationId: string, tenantId: string): Promise<void>;
 }
 
 export class PermanentDeliveryError extends Error {}

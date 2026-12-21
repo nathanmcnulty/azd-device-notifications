@@ -25,7 +25,11 @@ function fixture(initial?: unknown) {
     async init() { calls.push("init"); },
     async getConversation(id: string) { reads.push(id); return stored; },
     async putConversation(id: string, value: unknown) { calls.push("put"); writtenOwners.push(id); stored = value; },
-    async deleteConversation(id: string) { calls.push("delete"); writtenOwners.push(id); }
+    async deleteConversation(id: string, conversationId: string, tenantId: string) {
+      calls.push("delete"); writtenOwners.push(id);
+      assert.equal(conversationId, "fixture-conversation");
+      assert.equal(tenantId, tenant);
+    }
   };
   const bot = new ManagedIdentityTeamsBot("33333333-3333-4333-8333-333333333333", tenant, repository, { info() {}, warn() {}, error() {} });
   return { bot, calls, reads, writtenOwners, stored: () => stored };
@@ -74,6 +78,15 @@ for (const valid of [true, false]) {
     assert.deepEqual(f.writtenOwners, valid ? [owner] : []);
   });
 }
+test("a removal without a conversation ID does not reach storage", async () => {
+  const message = { ...activity(), action: "remove" };
+  message.conversation!.id = "";
+  authenticate(message);
+  const f = fixture(reference());
+  await f.bot.handle(input(message));
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.stored(), reference());
+});
 test("SDK reference capture round-trips into one simulated proactive send", async () => {
   const message = activity();
   authenticate(message);
