@@ -111,6 +111,18 @@ Describe 'Fixture' { It 'is skipped' -Skip { throw 'This test must not execute.'
         $result.failure | Should -Match 'repository (?:test|validation)'
     }
 
+    It 'rejects a passing suite that also contains an inconclusive test' {
+        $result = Invoke-RepositoryGateFixture 'partly-inconclusive' @'
+Describe 'Fixture' {
+    It 'passes' { 1 | Should -Be 1 }
+    It 'is inconclusive' { Set-ItResult -Inconclusive -Because 'Intentional fixture result' }
+}
+'@
+        $result.outcome | Should -Be 'rejected-suite'
+        $result.runtimeReached | Should -BeFalse
+        $result.failure | Should -Match 'repository (?:test|validation)'
+    }
+
     It 'rejects an empty suite' {
         $result = Invoke-RepositoryGateFixture 'empty' '# No tests are declared.'
         $result.outcome | Should -Be 'rejected-suite'

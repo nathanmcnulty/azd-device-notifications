@@ -105,6 +105,6 @@ Describe 'Maintained PowerShell test toolchain' {
         $validatorPath = Join-Path $repositoryRoot 'scripts/Test-Repository.ps1'
         $validator = if (Test-Path $validatorPath) { Get-Content $validatorPath -Raw } else { $workflow }
         $validator | Should -Match "\.Result -ne 'Passed'"
-        $validator | Should -Match '\.TotalCount -eq 0'
+        $validator | Should -Match '\.TotalCount -le 0'
     }
 }
