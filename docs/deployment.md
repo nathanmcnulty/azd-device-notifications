@@ -53,11 +53,29 @@ Pin the published `v1.0.0` tag to use that snapshot for a review or test deploym
 azd init --template nathanmcnulty/azd-device-notifications --branch v1.0.0
 ```
 
+### v1.0.0 template and Function ZIP
+
+The published release asset `azd-device-notifications-function-v1.0.0.zip` records zero Unix permissions. On Linux, Info-ZIP extracts its six files as mode `0000`, including the required `host.json`. Use the tagged azd template for review and test deployments and avoid using that asset as a deployment input.
+
+For a checkout pinned to the verified tag commit, initialize a fresh local project from that checkout:
+
+```powershell
+git clone --branch v1.0.0 --single-branch https://github.com/nathanmcnulty/azd-device-notifications.git
+if ($LASTEXITCODE -ne 0) { throw 'Unable to clone the v1.0.0 template.' }
+Set-Location ./azd-device-notifications
+if ((git rev-parse HEAD) -cne 'deb7732055f619217f6a953c7d0113621cc4edc1') {
+    throw 'Unexpected v1.0.0 revision.'
+}
+azd init --environment my-device-review
+```
+
+Choose a fresh environment name. When you later run `azd up` for an authorized review or test deployment, the tag's predeploy hook builds `function-package/device-notifications.zip` from the six checked-in Function files and submits it with remote build disabled. Offline verification on Linux found the same six file contents as the published asset, with regular-file mode `0644` in the hook ZIP. The [release ZIP generator fix](https://github.com/nathanmcnulty/azd-device-notifications/pull/83) applies to newly built release ZIPs from updated source.
+
 ## 3. Confirm foundation readiness
 
 The initial deployment uploads the reviewed Function package already contained in the repository, with remote build disabled. It should report the Function App state and exact core Graph application-role assignments. When personal Teams messages are selected, it also creates `teams-app/device-notifications.zip`.
 
-After Azure accepts the upload, the deployment hook saves the submitted ZIP's SHA-256, exact Function resource ID, and upload completion time under `reports/deployment-submissions/`. Use this local receipt when azd suppresses hook output. For an independent byte comparison, first verify the exact subscription, tenant, Function App, deployment identity, and blob container in the app's Flex Consumption deployment settings. Use an operator's existing blob data read permission on that container. Read the package blob's ETag and download the blob with Azure CLI `--auth-mode login` and `--if-match` set to that ETag. Then compare its SHA-256 with the submission record. Azure resource management access and the app's managed identity permissions are separate from the operator's blob data access. [Azure Blob data permissions](https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access)
+On current `main`, after Azure accepts the upload, the deployment hook saves the submitted ZIP's SHA-256, exact Function resource ID, and upload completion time under `reports/deployment-submissions/`. Use this local receipt when azd suppresses hook output. For an independent byte comparison, first verify the exact subscription, tenant, Function App, deployment identity, and blob container in the app's Flex Consumption deployment settings. Use an operator's existing blob data read permission on that container. Read the package blob's ETag and download the blob with Azure CLI `--auth-mode login` and `--if-match` set to that ETag. Then compare its SHA-256 with the submission record. Azure resource management access and the app's managed identity permissions are separate from the operator's blob data access. [Azure Blob data permissions](https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access)
 
 Record the blob match separately from the deployment's activation evidence. Use the [Flex Consumption Deployment diagnostic](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan) on the same app to correlate the package with deployment history and package status.
 
