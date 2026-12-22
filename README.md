@@ -105,6 +105,8 @@ Pin the published `v1.0.0` tag to use that snapshot for a review or test deploym
 azd init --template nathanmcnulty/azd-device-notifications --branch v1.0.0
 ```
 
+Use the template for `v1.0.0` review and test deployments. The separately downloadable `azd-device-notifications-function-v1.0.0.zip` can extract unreadable files on Linux. The template builds a readable ZIP from its checked-in Function files. See [v1.0.0 template and Function ZIP](docs/deployment.md#v100-template-and-function-zip) for the exact revision and initialization steps.
+
 ## Finish setup and prove delivery
 
 Complete only the destinations you selected:
