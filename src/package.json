@@ -30,6 +30,12 @@
   },
   "overrides": {
     "uuid": "^11.1.1",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "botbuilder": {
+      "htmlparser2": "12.0.0"
+    },
+    "htmlparser2": {
+      "domutils": "4.1.0"
+    }
   }
 }
