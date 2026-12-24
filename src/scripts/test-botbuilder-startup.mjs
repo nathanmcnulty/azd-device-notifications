@@ -29,3 +29,24 @@ assert.equal((await post({
 })).status, 401, 'Real BotBuilder must reject an unsigned Teams activity');
 
 console.log('Real BotBuilder startup and 400/401 request boundary passed.');
+
+// Exercise the SDK's parser consumer using only synthetic local SSML.
+const { SetSpeakMiddleware } = await import('botbuilder');
+const speech = new SetSpeakMiddleware('synthetic-voice', false);
+let onSend;
+await speech.onTurn({
+  activity: { channelId: 'emulator' },
+  onSendActivities(handler) { onSend = handler; },
+}, async () => {});
+const nested = '<speak><voice name="already-chosen">Hello</voice></speak>';
+const unwrapped = '<voice name="already-chosen">Hello</voice>';
+const activities = [
+  { type: 'message', speak: nested },
+  { type: 'message', speak: unwrapped },
+  { type: 'message', speak: 'Hello' },
+];
+assert.equal(await onSend(null, activities, async () => 'sent'), 'sent');
+assert.equal(activities[0].speak, nested);
+assert.match(activities[1].speak, /^<speak [^>]+><voice name="already-chosen">Hello<\/voice><\/speak>$/);
+assert.match(activities[2].speak, /<voice name='synthetic-voice'>Hello<\/voice>/);
+console.log('Real BotBuilder SSML parser compatibility passed.');
