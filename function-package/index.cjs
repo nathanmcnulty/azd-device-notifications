@@ -129450,7 +129450,28 @@ function nextInstallation(row, change) {
 
 // http-body.ts
 var MAX_HTTP_BODY_BYTES = 256 * 1024;
-async function readBoundedJsonObject(request) {
+function hasDuplicateMembers(json) {
+  const objects = [];
+  for (let i = 0; i < json.length; i++) {
+    if (json[i] === "{") objects.push(/* @__PURE__ */ new Set());
+    else if (json[i] === "}") objects.pop();
+    else if (json[i] === '"') {
+      const start = i;
+      while (++i < json.length && json[i] !== '"') {
+        if (json[i] === "\\") i++;
+      }
+      let next = i + 1;
+      while (next < json.length && /\s/.test(json[next])) next++;
+      if (json[next] !== ":") continue;
+      const name3 = JSON.parse(json.slice(start, i + 1));
+      const names = objects[objects.length - 1];
+      if (names.has(name3)) return true;
+      names.add(name3);
+    }
+  }
+  return false;
+}
+async function readBoundedJsonObject(request, options = {}) {
   const invalid2 = () => ({ response: { status: 400, jsonBody: { success: false, status: "invalid", message: "Request body must be a valid JSON object." } } });
   const oversized = () => ({ response: { status: 413, jsonBody: { success: false, status: "invalid", message: "Request body exceeds 256 KiB." } } });
   const length = request.headers.get("content-length");
@@ -129477,7 +129498,9 @@ async function readBoundedJsonObject(request) {
       }
       chunks.push(Buffer.from(value));
     }
-    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, bytes)));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, bytes));
+    const parsed = JSON.parse(text);
+    if (options.rejectDuplicateMembers && hasDuplicateMembers(text)) return invalid2();
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return invalid2();
     return { body: parsed };
   } catch {
@@ -168240,7 +168263,7 @@ function syntheticDeliveryEndpoint(mode, dependencies, collectionEnabled2) {
     methods: ["POST"],
     authLevel: "function",
     handler: async (request, context3) => {
-      const parsed = await readBoundedJsonObject(request);
+      const parsed = await readBoundedJsonObject(request, { rejectDuplicateMembers: mode === "receipt-v1" });
       if (parsed.response) return parsed.response;
       return runSyntheticDeliveryProof(parsed.body, dependencies(context3), collectionEnabled2, /* @__PURE__ */ new Date(), mode);
     }

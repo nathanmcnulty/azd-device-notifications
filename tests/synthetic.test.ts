@@ -1,8 +1,9 @@
+import { HttpRequest, InvocationContext } from "@azure/functions";
 import { describe, expect, it, vi } from "vitest";
 import { PermanentDeliveryError, type DeliveryReservation, type NotificationHistoryRepository } from "../src/domain.js";
 import { loadRoutingConfig } from "../src/routing.js";
 import type { DeliverySummary, TestCardAttempt } from "../src/delivery.js";
-import { runSyntheticDeliveryProof, type SyntheticDeliveryResponse } from "../src/synthetic.js";
+import { runSyntheticDeliveryProof, syntheticDeliveryEndpoint, type SyntheticDeliveryResponse } from "../src/synthetic.js";
 
 class ProofHistory implements NotificationHistoryRepository {
   private sequence = 0;
@@ -261,6 +262,63 @@ describe("bound Teams receipt endpoint", () => {
     }
     return { dependencies, expectNoAttempt, reserve, send, fetcher };
   }
+
+  function invoke(mode: "standard" | "receipt-v1", body: string) {
+    const { dependencies, reserve, send, fetcher } = fixture();
+    dependencies.routing.events.deviceRegistered = { user: ["teamsDm"], admin: [] };
+    const create = vi.fn(() => dependencies);
+    const endpoint = syntheticDeliveryEndpoint(mode, create, false);
+    const request = new HttpRequest({
+      url: "https://fixture.invalid/api/" + endpoint.route, method: "POST", body: { string: body }
+    });
+    return { response: endpoint.handler(request, new InvocationContext()), create, reserve, send, fetcher };
+  }
+
+  // Supply raw JSON so object construction cannot erase the ambiguous members.
+  const dm = JSON.stringify(personal);
+  const hook = JSON.stringify(workflow);
+  const prefix = JSON.stringify(input).slice(0, -1) + ",";
+  it.each([
+    ["literal route last", '"expectedRoute":' + hook + ',"expectedRoute":' + dm],
+    ["literal route first", '"expectedRoute":' + dm + ',"expectedRoute":' + hook],
+    ["escaped route last", '"expectedRoute":' + hook + ',"expected\\u0052oute":' + dm],
+    ["escaped route first", '"\\u0065xpectedRoute":' + dm + ',"expectedRoute":' + hook],
+    ["same route twice", '"expectedRoute":' + dm + ',"expectedRoute":' + dm],
+    ["literal audience last", '"expectedRoute":{"audience":"admin","audience":"user","transport":"teamsDm"}'],
+    ["literal audience first", '"expectedRoute":{"audience":"user","audience":"admin","transport":"teamsDm"}'],
+    ["escaped audience last", '"expectedRoute":{"audience":"admin","audi\\u0065nce":"user","transport":"teamsDm"}'],
+    ["escaped audience first", '"expectedRoute":{"\\u0061udience":"user","audience":"admin","transport":"teamsDm"}'],
+    ["literal transport last", '"expectedRoute":{"transport":"email","transport":"teamsDm","audience":"user"}'],
+    ["literal transport first", '"expectedRoute":{"transport":"teamsDm","transport":"email","audience":"user"}'],
+    ["escaped transport last", '"expectedRoute":{"transport":"email","tr\\u0061nsport" \r\n: "teamsDm","audience":"user"}'],
+    ["escaped transport first", '"expectedRoute":{"trans\\u0070ort":"teamsDm","transport":"email","audience":"user"}'],
+    ["duplicate event", '"eventType":"deviceRegistered","expectedRoute":' + dm],
+    ["duplicate inside array", '"extra":[{"key":1,"k\\u0065y":2}],"expectedRoute":' + dm]
+  ])("rejects %s before delivery setup", async (_name, members) => {
+    const { response, create, reserve, send, fetcher } = invoke("receipt-v1", prefix + members + "}");
+    expect(await response).toEqual({
+      status: 400, jsonBody: { success: false, status: "invalid", message: "Request body must be a valid JSON object." }
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("accepts a single escaped route name and ignores key-like text in values", async () => {
+    const extra = JSON.stringify([{ audience: '"expectedRoute":{}\\' }, { audience: "user" }]);
+    const { response, reserve, send } = invoke("receipt-v1", prefix + '"extra":' + extra + ',"expected\\u0052oute":' + dm + "}");
+    expect(await response).toMatchObject({ status: 200 });
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the standard endpoint's last-member behavior", async () => {
+    const { response, reserve, send } = invoke("standard", '{"eventType":"invalid",' + JSON.stringify(input).slice(1));
+    expect(await response).toMatchObject({ status: 200 });
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
 
   it.each([
     {}, { expectedRoute: null }, { expectedRoute: [personal] }, { expectedRoute: "teamsDm" },

@@ -138,7 +138,7 @@ export function syntheticDeliveryEndpoint(
     methods: ["POST"],
     authLevel: "function",
     handler: async (request, context) => {
-      const parsed = await readBoundedJsonObject(request);
+      const parsed = await readBoundedJsonObject(request, { rejectDuplicateMembers: mode === "receipt-v1" });
       if (parsed.response) return parsed.response;
       return runSyntheticDeliveryProof(parsed.body, dependencies(context), collectionEnabled, new Date(), mode);
     }
