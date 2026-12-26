@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { change, conversationFixture, owner, tableError, tenant } from "./conversation-fixture.js";
+import { describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { AzureStateRepository, buildQueueUrl, classifyDeliveryReservation } from "../src/repositories.js";
@@ -10,12 +11,6 @@ const { AnonymousCredential, QueueClient } = requireFromSource("@azure/storage-q
 function repositoryWithHistory(history: object): AzureStateRepository {
   const repository = Object.create(AzureStateRepository.prototype) as AzureStateRepository;
   Object.assign(repository, { ready: Promise.resolve(), history });
-  return repository;
-}
-
-function repositoryWithState(state: object): AzureStateRepository {
-  const repository = Object.create(AzureStateRepository.prototype) as AzureStateRepository;
-  Object.assign(repository, { ready: Promise.resolve(), state });
   return repository;
 }
 
@@ -169,56 +164,128 @@ describe("delivery reservation migration", () => {
 });
 
 describe("conversation identity boundaries", () => {
-  it("keeps a foreign owner's conversation from satisfying the target lookup", async () => {
-    const rows = new Map<string, string>();
-    const state = {
-      async getEntity(_partitionKey: string, rowKey: string) {
-        const value = rows.get(rowKey);
-        if (value === undefined) throw Object.assign(new Error("missing"), { statusCode: 404 });
-        return { value, etag: '"recorded-version"' };
-      },
-      async upsertEntity(entity: { rowKey: string; value: string }) {
-        rows.set(entity.rowKey, entity.value);
-      },
-      async deleteEntity(_partitionKey: string, rowKey: string, options: { etag: string }) {
-        expect(options.etag).toBe('"recorded-version"');
-        if (!rows.delete(rowKey)) throw Object.assign(new Error("missing"), { statusCode: 404 });
-      }
-    };
-    const repository = repositoryWithState(state);
-    const owner = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-    const foreignOwner = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-    const reference = { user: { aadObjectId: owner }, conversation: { id: "current", tenantId: "tenant" } };
-
-    await repository.putConversation(foreignOwner, { conversation: "foreign" });
-    expect(await repository.getConversation(owner)).toBeUndefined();
-    await repository.putConversation(owner, reference);
-    expect(await repository.getConversation(owner)).toEqual(reference);
-    expect(await repository.getConversation(foreignOwner)).toEqual({ conversation: "foreign" });
-
-    await repository.deleteConversation(owner, "previous", "tenant");
-    await repository.deleteConversation(owner, "current", "other-tenant");
-    expect(await repository.getConversation(owner)).toEqual(reference);
-    await repository.deleteConversation(owner, "current", "tenant");
-    expect(await repository.getConversation(owner)).toBeUndefined();
-    expect(await repository.getConversation(foreignOwner)).toEqual({ conversation: "foreign" });
+  it("isolates owners and tenants and removes only the matching routing data", async () => {
+    const { state, repository } = conversationFixture();
+    const repo = repository();
+    const other = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    await repo.applyInstallation(change("add", "foreign", 1, other));
+    expect(await repo.getConversation(owner)).toBeUndefined();
+    await repo.applyInstallation(change("add", "current", 2));
+    await repo.applyInstallation(change("remove", "previous", 4));
+    await repo.applyInstallation(change("remove", "current", 5, owner, other));
+    await repo.applyInstallation(change("add", "foreign", 6, owner, other));
+    await repo.applyInstallation(change("add", "previous", 3));
+    expect(await repo.getConversation(owner)).toMatchObject({ conversation: { id: "current" } });
+    await repo.applyInstallation(change("remove", "current", 3));
+    expect(await repo.getConversation(owner)).toBeUndefined();
+    expect(JSON.parse(state.rows.get(owner)!.value!)).toEqual({ tenantId: tenant, latestAt: change("remove", "previous", 4).at });
+    expect(await repo.getConversation(other)).toMatchObject({ conversation: { id: "foreign" } });
   });
 
-  it("preserves a replacement when the matching row changed before conditional deletion", async () => {
-    const reference = { user: { aadObjectId: "owner" }, conversation: { id: "previous", tenantId: "tenant" } };
-    let current: typeof reference | undefined = { ...reference, conversation: { ...reference.conversation, id: "current" } };
-    let calls = 0;
-    const repository = repositoryWithState({
-      async getEntity() { return { value: JSON.stringify(reference), etag: '"initial"' }; },
-      async deleteEntity(partition: string, row: string, options: { etag: string }) {
-        calls++;
-        expect([partition, row, options.etag]).toEqual(["conversation", "owner", '"initial"']);
-        if (options.etag !== '"replacement"') throw Object.assign(new Error("changed"), { statusCode: 412 });
-        current = undefined;
-      }
+  it("rechecks the replacement after a concurrent conditional removal loses its ETag", async () => {
+    const { state, repository } = conversationFixture();
+    const repo = repository();
+    await repo.applyInstallation(change("add", "A", 1));
+    const original = state.updateEntity;
+    vi.spyOn(state, "updateEntity").mockImplementationOnce(async (...args) => {
+      expect(args[2].etag).toBe('"1"');
+      await repository().applyInstallation(change("add", "B", 3));
+      return original(...args);
     });
-    await expect(repository.deleteConversation("owner", "previous", "tenant")).resolves.toBeUndefined();
-    expect(calls).toBe(1);
-    expect(current?.conversation.id).toBe("current");
+    await repo.applyInstallation(change("remove", "A", 2));
+    expect(state.version).toBe(2);
+    expect(await repo.getConversation(owner)).toMatchObject({ conversation: { id: "B" } });
+  });
+
+  it("withholds routing when a simultaneous add wins a first-write collision", async () => {
+    const { state, repository } = conversationFixture();
+    const original = state.createEntity;
+    vi.spyOn(state, "createEntity").mockImplementationOnce(async row => {
+      await repository().applyInstallation(change("add", "B", 2));
+      return original(row);
+    });
+    await repository().applyInstallation(change("add", "A", 2));
+    expect(state.version).toBe(2);
+    expect(await repository().getConversation(owner)).toBeUndefined();
+  });
+
+  it("preserves a newer install when a simultaneous-add quarantine loses its ETag", async () => {
+    const { state, repository } = conversationFixture();
+    await repository().applyInstallation(change("add", "A", 2));
+    const original = state.updateEntity;
+    vi.spyOn(state, "updateEntity").mockImplementationOnce(async (...args) => {
+      await repository().applyInstallation(change("add", "C", 3));
+      return original(...args);
+    });
+    await repository().applyInstallation(change("add", "B", 2));
+    expect(state.version).toBe(2);
+    expect(await repository().getConversation(owner)).toMatchObject({ conversation: { id: "C" } });
+  });
+
+  it("rechecks a concurrent first removal before creating an older reference", async () => {
+    const { state, repository } = conversationFixture();
+    const original = state.createEntity;
+    vi.spyOn(state, "createEntity").mockImplementationOnce(async row => {
+      await repository().applyInstallation(change("remove", "A", 3));
+      return original(row);
+    });
+    await repository().applyInstallation(change("add", "A", 2));
+    expect(state.version).toBe(1);
+    expect(await repository().getConversation(owner)).toBeUndefined();
+  });
+
+  it("does not replay uncertain writes or accept wildcard versions", async () => {
+    const { state, repository } = conversationFixture();
+    await repository().applyInstallation(change("add", "A", 1));
+    const write = vi.spyOn(state, "updateEntity").mockRejectedValue(tableError(503));
+    await expect(repository().applyInstallation(change("add", "B", 2))).rejects.toMatchObject({ statusCode: 503 });
+    state.rows.get(owner)!.etag = "*";
+    await expect(repository().applyInstallation(change("remove", "A", 3))).rejects.toThrow("ConversationVersionUnavailable");
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds conditional collisions and never falls back to an unconditional write", async () => {
+    const { state, repository } = conversationFixture();
+    await repository().applyInstallation(change("add", "A", 1));
+    const write = vi.spyOn(state, "updateEntity").mockRejectedValue(tableError(412));
+    const read = vi.spyOn(state, "getEntity");
+    await expect(repository().applyInstallation(change("add", "B", 2))).rejects.toThrow("ConversationVersionConflict");
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(state.version).toBe(1);
+  });
+
+  it("preserves incomplete legacy rows and malformed installation state for review", async () => {
+    const { state, repository } = conversationFixture();
+    for (const value of [
+      { conversation: { id: "A", tenantId: tenant }, user: {} },
+      { tenantId: tenant, latestAt: "invalid" },
+      { tenantId: tenant, latestAt: change("add", "A", 1).at, active: {} }
+    ]) {
+      state.rows.set(owner, {
+        partitionKey: "conversation", rowKey: owner, value: JSON.stringify(value),
+        timestamp: "2026-01-01T00:00:01Z", etag: '"old"'
+      });
+      await repository().applyInstallation(change("add", "B", 3));
+      await repository().applyInstallation(change("remove", "A", 4));
+      expect(await repository().getConversation(owner)).toBeUndefined();
+      expect(state.version).toBe(0);
+    }
+  });
+
+  it("requires a newer scoped installation for a legacy reference", async () => {
+    const { state, repository } = conversationFixture();
+    const legacy = change("add", "A", 1);
+    if (legacy.action !== "add") throw new Error("unexpected fixture");
+    state.rows.set(owner, {
+      partitionKey: "conversation", rowKey: owner, value: JSON.stringify(legacy.reference),
+      timestamp: "2026-01-01T00:00:03.0000000Z", etag: '"legacy"'
+    });
+    await repository().applyInstallation(change("add", "A", 2));
+    await repository().applyInstallation(change("add", "B", 4, owner, "foreign"));
+    expect(await repository().getConversation(owner)).toBeUndefined();
+    expect(state.version).toBe(0);
+    await repository().applyInstallation(change("add", "B", 4));
+    expect(await repository().getConversation(owner)).toMatchObject({ conversation: { id: "B" } });
   });
 });

@@ -1,49 +1,204 @@
 import { HttpRequest } from "@azure/functions";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ConfidentialClientApplication, ManagedIdentityApplication } from "../src/node_modules/@azure/msal-node";
+import { App } from "../src/node_modules/@microsoft/teams.apps";
 import { ManagedIdentityTeamsBot } from "../src/bot.js";
 import { MAX_HTTP_BODY_BYTES } from "../src/http-body.js";
+import { createTestTeamsApp } from "./teams-app-fixture.js";
 
-const adapter = vi.hoisted(() => ({ process: vi.fn(), reference: { conversation: { id: "fixture" } } }));
-vi.mock("../src/node_modules/botbuilder/lib/index.js", () => ({
-  ConfigurationBotFrameworkAuthentication: class {},
-  CloudAdapter: class { process = adapter.process; onTurnError?: unknown; },
-  TurnContext: { getConversationReference: () => adapter.reference }
-}));
-
-const conversations = { getConversation: vi.fn(), putConversation: vi.fn(), deleteConversation: vi.fn() };
-const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const tenant = "11111111-1111-4111-8111-111111111111";
 const owner = "22222222-2222-4222-8222-222222222222";
-function input(body: string) { return new HttpRequest({ url: "https://example.invalid/messages", method: "POST", body: { string: body } }); }
+const appId = "33333333-3333-4333-8333-333333333333";
+const message = {
+  type: "installationUpdate",
+  action: "add",
+  timestamp: "2026-01-01T00:00:01Z",
+  channelId: "msteams",
+  channelData: { tenant: { id: tenant } },
+  from: { id: "fixture-user", aadObjectId: owner },
+  recipient: { id: "fixture-bot" },
+  conversation: {
+    id: "fixture-conversation",
+    conversationType: "personal",
+    isGroup: false,
+  },
+  serviceUrl: "https://example.invalid",
+};
 
-beforeEach(() => { vi.resetAllMocks(); });
+function input(body: string) {
+  return new HttpRequest({
+    url: "https://example.invalid/messages",
+    method: "POST",
+    body: { string: body },
+  });
+}
+
+function repository() {
+  return {
+    getConversation: async () => undefined,
+    applyInstallation: async () => {},
+  };
+}
+
+const logger = { info() {}, warn() {}, error() {} };
+
+describe("Teams proactive delivery request", () => {
+  it("serializes the stored sender and conversation through the locked SDK client", async () => {
+    const serviceUrl = "https://example.invalid/fixture";
+    const conversation = { ...message.conversation, tenantId: tenant };
+    const sender = { id: message.recipient.id, role: "bot" };
+    const card = { type: "AdaptiveCard", version: "1.5", body: [] };
+    const wire: unknown[] = [];
+    const app = new App({
+      clientId: appId,
+      tenantId: tenant,
+      managedIdentityClientId: appId,
+      clientSecret: "",
+      client: {
+        interceptors: [{
+          request({ config }) {
+            config.adapter = async (request) => {
+              wire.push({
+                url: request.url,
+                method: request.method,
+                authorization: request.headers.get("Authorization"),
+                body: JSON.parse(request.data as string),
+              });
+              return {
+                config: request, data: { id: "synthetic-activity" },
+                status: 200, statusText: "OK", headers: {},
+              };
+            };
+            return config;
+          },
+        }],
+      },
+    });
+    const token = vi.spyOn(app.tokenProvider, "getAppToken").mockResolvedValue({
+      appId, tenantId: tenant, serviceUrl, from: "bot", fromId: appId,
+      isExpired: () => false, toString: () => "fixture-token",
+    });
+    try {
+      const bot = new ManagedIdentityTeamsBot(appId, tenant, {
+        ...repository(),
+        async getConversation(id) {
+          expect(id).toBe(owner);
+          return {
+            channelId: "msteams", serviceUrl, conversation,
+            bot: { id: message.recipient.id }, user: message.from,
+          };
+        },
+      }, logger, app);
+      await bot.sendToEntraUser(owner.toUpperCase(), card);
+      expect(token).toHaveBeenCalledTimes(1);
+      expect(wire).toEqual([{
+        url: `${serviceUrl}/v3/conversations/${conversation.id}/activities`,
+        method: "post",
+        authorization: "Bearer fixture-token",
+        body: {
+          type: "message", from: sender, conversation,
+          attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", content: card }],
+        },
+      }]);
+    } finally {
+      token.mockRestore();
+    }
+  });
+});
 
 describe("Teams endpoint before SDK authentication", () => {
-  it.each([[413, '{"text":"' + "x".repeat(MAX_HTTP_BODY_BYTES) + '"}'], [400, "{"], [400, "null"]])("rejects invalid input with %s without SDK or conversation writes", async (status, body) => {
-    const bot = new ManagedIdentityTeamsBot("fixture-app", tenant, conversations, logger);
-    const result = await bot.handle(input(body as string));
-    expect(result.status).toBe(status);
-    expect(adapter.process).not.toHaveBeenCalled();
-    expect(conversations.putConversation).not.toHaveBeenCalled();
-    expect(conversations.deleteConversation).not.toHaveBeenCalled();
+  it("uses the configured managed identity and propagates failure without falling back", async () => {
+    const unavailable = new Error("inert managed identity failure");
+    const managed = vi.spyOn(ManagedIdentityApplication.prototype, "acquireToken").mockRejectedValue(unavailable);
+    const fallback = vi.spyOn(ConfidentialClientApplication.prototype, "acquireTokenByClientCredential").mockRejectedValue(new Error("unexpected credential fallback"));
+    try {
+      vi.stubEnv("CLIENT_ID", owner);
+      vi.stubEnv("TENANT_ID", owner);
+      vi.stubEnv("MANAGED_IDENTITY_CLIENT_ID", "system");
+      vi.stubEnv("CLIENT_SECRET", "synthetic-secret");
+      const bot = new ManagedIdentityTeamsBot(appId, tenant, repository(), logger);
+      expect(bot["app"].credentials).toEqual({ clientId: appId, tenantId: tenant });
+      await expect(bot["app"].tokenProvider.getAppToken("https://example.invalid/.default")).rejects.toBe(unavailable);
+      expect(managed).toHaveBeenCalledExactlyOnceWith({ resource: "https://example.invalid" });
+      expect(fallback).not.toHaveBeenCalled();
+    } finally {
+      managed.mockRestore();
+      fallback.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
-  it("keeps valid input behind SDK authentication and preserves installation storage", async () => {
-    adapter.process.mockImplementation(async (request, _response, logic) => {
-      expect(request.body.type).toBe("installationUpdate");
-      await logic({ activity: { type: "installationUpdate", channelId: "msteams", channelData: { tenant: { id: tenant } }, conversation: { id: "fixture", conversationType: "personal" }, serviceUrl: "https://example.invalid", from: { id: "fixture-user", aadObjectId: owner } } });
+  it.each([
+    [413, `{"text":"${"x".repeat(MAX_HTTP_BODY_BYTES)}"}`],
+    [400, "{"],
+    [400, "null"],
+  ])(
+    "rejects invalid input with %s without invoking the Teams SDK",
+    async (status, body) => {
+      const sdk = createTestTeamsApp();
+      const bot = new ManagedIdentityTeamsBot(
+        appId,
+        tenant,
+        repository(),
+        logger,
+        sdk.app,
+      );
+      const result = await bot.handle(input(body as string));
+      expect(result.status).toBe(status);
+      expect(sdk.initializationCalls).toBe(0);
+      expect(sdk.requestCalls).toBe(0);
+    },
+  );
+
+  it("passes a valid activity to the injected Teams SDK callback", async () => {
+    const sdk = createTestTeamsApp();
+    const writes: unknown[] = [];
+    const bot = new ManagedIdentityTeamsBot(
+      appId,
+      tenant,
+      {
+        ...repository(),
+        async applyInstallation(change) {
+          writes.push(change);
+        },
+      },
+      logger,
+      sdk.app,
+    );
+    const result = await bot.handle(input(JSON.stringify(message)));
+    expect(result.status).toBe(200);
+    expect(sdk.initializationCalls).toBe(1);
+    expect(sdk.requestCalls).toBe(1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      ownerObjectId: owner,
+      action: "add",
+      reference: {
+        channelId: "msteams",
+        conversation: { id: "fixture-conversation", tenantId: tenant },
+        user: { aadObjectId: owner },
+      },
     });
-    const bot = new ManagedIdentityTeamsBot("fixture-app", tenant, conversations, logger);
-    expect((await bot.handle(input('{"type":"installationUpdate"}'))).status).toBe(200);
-    expect(adapter.process).toHaveBeenCalledOnce();
-    expect(conversations.putConversation).toHaveBeenCalledExactlyOnceWith(owner, { ...adapter.reference, user: { aadObjectId: owner }, conversation: { ...adapter.reference.conversation, tenantId: tenant } });
   });
 
-  it("does not write a conversation when SDK authentication rejects an otherwise valid object", async () => {
-    adapter.process.mockRejectedValue(new Error("fixture authentication denied"));
-    const bot = new ManagedIdentityTeamsBot("fixture-app", tenant, conversations, logger);
-    await expect(bot.handle(input('{"type":"installationUpdate"}'))).rejects.toThrow("fixture authentication denied");
-    expect(conversations.putConversation).not.toHaveBeenCalled();
-    expect(conversations.deleteConversation).not.toHaveBeenCalled();
+  it("rejects an unsigned request with the real SDK before conversation storage", async () => {
+    const calls: string[] = [];
+    const bot = new ManagedIdentityTeamsBot(
+      appId,
+      tenant,
+      {
+        async getConversation() {
+          calls.push("get");
+          return undefined;
+        },
+        async applyInstallation() {
+          calls.push("installation");
+        },
+      },
+      logger,
+    );
+    const result = await bot.handle(input(JSON.stringify(message)));
+    expect(result.status).toBe(401);
+    expect(calls).toEqual([]);
   });
 });

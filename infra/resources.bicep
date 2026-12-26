@@ -163,7 +163,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           }
         }
       }
-      runtime: { name: 'node', version: '22' }
+      runtime: { name: 'node', version: '26' }
       scaleAndConcurrency: { maximumInstanceCount: 10, instanceMemoryMB: 2048 }
     }
     siteConfig: {

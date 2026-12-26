@@ -1,5 +1,18 @@
 # Operations
 
+## Repository validation
+
+Run `./scripts/Test-Repository.ps1` before proposing deployment changes. Its
+PowerShell gate requires a nonempty suite in which every discovered test passes.
+Skipped or inconclusive tests, discovery failures, and other incomplete execution
+stop validation before dependency installation or Node build commands. The
+production dependency audit remains a separate required gate; passing source
+tests does not establish native delivery or deployment acceptance.
+
+## Teams request authentication
+
+`POST /api/messages` uses native Teams SDK service-token validation with unauthenticated requests disabled. The bot app ID comes from the user-assigned managed identity client ID output, paired with the configured Entra tenant. Conversation storage is touched only after the SDK callback and tenant, personal-conversation, and owner checks succeed. The local unsigned-request rejection verifies the authentication boundary only; it is not live tenant or recipient-delivery evidence.
+
 ## Deployment states
 
 Use these checkpoints when handing the solution to another administrator:
@@ -48,6 +61,24 @@ version and runtime floor only; the engine implementation and report schema are
 unchanged. Source adoption does not establish native delivery qualification.
 
 A complete default run tests `deviceRegistered`, `deviceEnrolled`, and `deviceNoncompliant`, then records `DEVICE_NOTIFICATION_DELIVERY_TESTED=true` plus a SHA-256 fingerprint of the exact routing and destinations. Testing only selected `-EventType` values is useful for diagnosis but does not record enablement proof.
+
+### Matching one synthetic Teams card
+
+The paused synthetic endpoint generates one opaque marker for a single Teams attempt. The corresponding personal or Workflow card carries one **Test marker** fact. Mixed routes and email receive no marker. The Function keeps it out of queues, history and application logs.
+
+For an independently authorized trial, keep collection paused in both azd and the Function App. Use the existing `scripts/Test-NotificationDelivery.ps1` inputs for the prepared recipient. Select exactly one `-EventType` with only `user/teamsDm` or only `admin/teamsWebhook` configured. Add `-CorrelationReceiptPath` with a fresh absolute local `.json` path in an existing owner-only directory outside source control. On Unix use directory mode `0700`. On Windows use a fixed local drive with access restricted to the current user. Avoid links, shared or synced folders and transcripts. The wrapper reserves the file before requesting delivery and refuses to overwrite an existing path. Omit this parameter to keep the usual summary without a receipt.
+
+Receipt mode uses only the Function-key-protected `POST /api/test-notification-delivery/receipt-v1` endpoint. The wrapper binds the expected audience and transport in `expectedRoute`. The receipt endpoint rejects duplicate JSON member names within any object, including equivalent escaped names, with HTTP 400 before reserving delivery. The Function checks the effective selection after routing and quiet hours, before reserving delivery. It must match exactly one requested Teams route. An empty selection, an extra destination or a swapped route prevents all delivery attempts. The request cannot select a subset or override routing.
+
+Use the matching wrapper and Function package together. Older deployments lack this endpoint. If it is unavailable or rejects the binding, stop and review the deployment and routing privately. There is no fallback to the standard endpoint. The ordinary validation and collection proof flow continues to use the original endpoint.
+
+The private JSON contains only `eventType`, `audience`, `transport`, `routeStatus`, `providerAcknowledgement`, `recipientReceipt` and `marker`. It contains no recipient identifiers, request body or provider diagnostics. A single-event receipt never records collection enablement proof.
+
+- HTTP 200 with a consistent `delivered` route records `acknowledged`. The transport returned successfully. Human receipt remains `unverified`.
+- HTTP 502 with a consistent `reviewRequired` route saves the marker privately and **fails the command**. Acknowledgement may be `unconfirmed` or `acknowledged` if history completion failed after transport returned. Keep the evidence for review. A marker alone cannot establish that a card was sent.
+- On timeout, missing or ambiguous evidence, or a file error, treat the outcome as unresolved. Never rely on an empty or partial file. **Do not resend to resolve uncertainty.** Each invocation can create another event and marker.
+
+Compare the saved marker privately with exactly one independently observed card at the intended destination. A Workflow capture alone establishes only machine observation. Record the approved participant’s observation separately. Missing, duplicate or conflicting observations require review. Keep markers and raw receipts out of tickets, logs, environment variables and shared reports. Retain the private file only under the approved evidence policy.
 
 ### Teams Workflow
 

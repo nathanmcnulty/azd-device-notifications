@@ -59,27 +59,42 @@ export interface SnapshotRepository {
   put(snapshot: DeviceSnapshot): Promise<void>;
 }
 
+export type InstallationChange = {
+  ownerObjectId: string;
+  tenantId: string;
+  conversationId: string;
+  at: string;
+} & (
+  | { action: "remove" }
+  | {
+      action: "add";
+      reference: {
+        channelId: "msteams";
+        serviceUrl: string;
+        bot: { id: string; role: "bot" };
+        user: { id: string; aadObjectId: string };
+        conversation: { id: string; isGroup: false; conversationType: "personal"; tenantId: string };
+      };
+    }
+);
+
 export interface ConversationRepository {
   getConversation(ownerObjectId: string): Promise<unknown | undefined>;
-  putConversation(ownerObjectId: string, reference: unknown): Promise<void>;
-  deleteConversation(ownerObjectId: string, conversationId: string, tenantId: string): Promise<void>;
+  applyInstallation(change: InstallationChange): Promise<void>;
 }
 
 export class PermanentDeliveryError extends Error {}
 
 export class ProviderRequestError extends Error {
-  readonly code: string;
-  readonly statusCode?: number;
-  readonly operationId?: string;
-
   constructor(
-    readonly provider: "microsoftGraph" | "teamsWorkflow",
+    provider: ProviderRequestError["provider"],
     code: string,
     statusCode?: number,
     operationId?: string
   ) {
     const safeCode = /^[A-Za-z][A-Za-z0-9._-]{0,127}$/.test(code) ? code : "ProviderFailure";
     super(safeCode);
+    this.provider = provider;
     this.name = "ProviderRequestError";
     this.code = safeCode;
     this.statusCode = typeof statusCode === "number" && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
@@ -89,6 +104,11 @@ export class ProviderRequestError extends Error {
       ? operationId
       : undefined;
   }
+
+  readonly provider: "microsoftGraph" | "teamsWorkflow";
+  readonly code: string;
+  readonly statusCode?: number;
+  readonly operationId?: string;
 }
 
 export interface OutboxRepository {

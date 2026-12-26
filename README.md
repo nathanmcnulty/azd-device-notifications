@@ -29,6 +29,10 @@ flowchart LR
     F --> G[Run real device-event tests]
 ```
 
+## Contributor validation
+
+Repository validation requires PowerShell 7.6 or later and Pester 6.2.0 or later. GitHub Actions pins Pester 6.2.0. Run `./scripts/Test-Repository.ps1` for the complete offline validation gate.
+
 ## Before you begin
 
 Start with test users or a test group. Decide which notification path you will prove before you enable collection.
@@ -39,7 +43,7 @@ Install:
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
 - [PowerShell 7.6 or later](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
 
-Node.js and npm are not required on administrator workstations. The reviewed, ready-to-run Function code—including its application, Azure SDK, and Bot Framework dependencies—is included in [`function-package`](function-package). `azd` deploys it without running npm or building source code. The readable TypeScript source remains in [`src`](src) for review by people or coding agents.
+Node.js and npm are not required on administrator workstations. The reviewed, ready-to-run Function code—including its application, Azure SDK, and native Teams SDK dependencies—is included in [`function-package`](function-package). `azd` deploys it without running npm or building source code. The readable TypeScript source remains in [`src`](src) for review by people or coding agents.
 
 If you use email, install the Exchange Online PowerShell module:
 
@@ -188,7 +192,9 @@ The predown hook removes and verifies absence of solution-created Teams catalog/
 
 ## For contributors
 
-Contributors need Node.js 22 to run tests and rebuild the committed runtime. Administrators deploying with `azd` do not.
+Use Node.js 26 LTS to test and rebuild the committed runtime. Run `nvm install` at the repository root or install the latest 26.x patch. CI selects 26.x. The local build and packaging tests used Node.js 26.15.1. Administrators deploying with `azd` do not need Node.js or npm.
+
+The existing Linux Flex Consumption (FC1) app requests Node.js 26 through `functionAppConfig`. Azure manages the patch version. Check [Azure Functions language support](https://learn.microsoft.com/azure/azure-functions/supported-languages) and runtime availability in the target region before deployment. Offline package tests do not establish the deployed version or verify notification delivery.
 
 Local verification was run with PowerShell 7.6.6. The offline repository validator requires Pester 6.2.0 and Bicep 0.46.1, and imports Microsoft.Graph.Authentication 2.41.0 to verify the administrator helper's exact module selection. The selected versions and Graph package hash are recorded in [`toolchain.lock.json`](toolchain.lock.json).
 
