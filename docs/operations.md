@@ -64,9 +64,17 @@ A complete default run tests `deviceRegistered`, `deviceEnrolled`, and `deviceNo
 
 ### Matching one synthetic Teams card
 
-When the paused synthetic endpoint attempts exactly one route and that route uses Teams, its response includes a `testCard.marker`. The corresponding personal or Workflow card carries one **Test marker** fact. The Function generates a fresh opaque value. It keeps the marker out of queue events, email, history and application logs. Mixed routes do not receive a marker. The existing PowerShell summary does not retain it.
+The paused synthetic endpoint generates one opaque marker for a single Teams attempt. The corresponding personal or Workflow card carries one **Test marker** fact. Mixed routes and email receive no marker. The Function keeps it out of queues, history and application logs.
 
-Check the sender response for exactly one successful route with the expected audience and transport. Match its marker privately against exactly one independently observed card in the intended destination. A Workflow capture establishes machine observation only. Record the approved participant's observation separately. The sender's `providerAcknowledgement` describes the transport return, and `recipientReceipt` remains `unverified` even when the route reports `delivered`. Missing, duplicate or conflicting observations and incomplete history require review. Do not resend to resolve an uncertain outcome.
+For an independently authorized trial, keep collection paused in both azd and the Function App. Use the existing `scripts/Test-NotificationDelivery.ps1` inputs for the prepared recipient. Select exactly one `-EventType` with only `user/teamsDm` or only `admin/teamsWebhook` configured. Add `-CorrelationReceiptPath` with a fresh absolute local `.json` path in an existing owner-only directory outside source control. On Unix use directory mode `0700`. On Windows use a fixed local drive with access restricted to the current user. Avoid links, shared or synced folders and transcripts. The wrapper reserves the file before requesting delivery and refuses to overwrite an existing path. Omit this parameter to keep the usual summary without a receipt.
+
+The private JSON contains only `eventType`, `audience`, `transport`, `routeStatus`, `providerAcknowledgement`, `recipientReceipt` and `marker`. It contains no recipient identifiers, request body or provider diagnostics. A single-event receipt never records collection enablement proof.
+
+- HTTP 200 with a consistent `delivered` route records `acknowledged`. The transport returned successfully. Human receipt remains `unverified`.
+- HTTP 502 with a consistent `reviewRequired` route saves the marker privately and **fails the command**. Acknowledgement may be `unconfirmed` or `acknowledged` if history completion failed after transport returned. Keep the evidence for review. A marker alone cannot establish that a card was sent.
+- On timeout, missing or ambiguous evidence, or a file error, treat the outcome as unresolved. Never rely on an empty or partial file. **Do not resend to resolve uncertainty.** Each invocation can create another event and marker.
+
+Compare the saved marker privately with exactly one independently observed card at the intended destination. A Workflow capture alone establishes only machine observation. Record the approved participant’s observation separately. Missing, duplicate or conflicting observations require review. Keep markers and raw receipts out of tickets, logs, environment variables and shared reports. Retain the private file only under the approved evidence policy.
 
 ### Teams Workflow
 
