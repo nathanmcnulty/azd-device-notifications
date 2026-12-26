@@ -14,11 +14,11 @@
   },
   "administratorModules": {
     "Microsoft.Graph.Authentication": {
-      "version": "2.41.0",
+      "version": "2.42.0",
       "source": "PowerShell Gallery",
       "projectUrl": "https://github.com/microsoftgraph/msgraph-sdk-powershell",
-      "packageFile": "Microsoft.Graph.Authentication.2.41.0.nupkg",
-      "packageSha256": "42e8b7a8bba6afd1910510d8108c1871ee5d12c5a4818cc4c36ca406369a7afd",
+      "packageFile": "Microsoft.Graph.Authentication.2.42.0.nupkg",
+      "packageSha256": "25b730d422c9fd41e10543ed524794a16a501ad47d300dfbb8ea861c30f3b802",
       "payloadFiles": 58
     }
   }

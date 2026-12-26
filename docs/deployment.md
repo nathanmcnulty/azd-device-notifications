@@ -11,7 +11,7 @@ $env:AZD_BICEP_TOOL_PATH = '<absolute-path-to-bicep-0.46.1>'
 & $env:AZD_BICEP_TOOL_PATH --version
 ```
 
-Email setup additionally requires the ExchangeOnlineManagement PowerShell module. Personal Teams app management requires Microsoft.Graph.Authentication 2.41.0; install the exact version with `Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.0 -Scope CurrentUser`. Administrators do not install Node.js or npm: the repository contains the ready-to-run Function package, including its application dependencies, and deployment performs no local or remote npm restore or source build.
+Email setup additionally requires the ExchangeOnlineManagement PowerShell module. Personal Teams app management requires Microsoft.Graph.Authentication 2.42.0; install the exact version with `Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.42.0 -Scope CurrentUser`. Administrators do not install Node.js or npm: the repository contains the ready-to-run Function package, including its application dependencies, and deployment performs no local or remote npm restore or source build.
 
 If an administrator Teams Workflow route will be selected, create **Post to a chat or channel when a webhook request is received** now, choose the intended destination, add a durable co-owner, and copy the callback URL. The first-run wizard requires and validates that credential before it enables the route.
 

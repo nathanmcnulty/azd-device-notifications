@@ -51,6 +51,13 @@ reflect-metadata/Reflect.js:
   and limitations under the License.
   ***************************************************************************** */
 
+safe-buffer/index.js:
+  /*! safe-buffer. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> */
+
+@azure/msal-node/lib/msal-node.cjs:
+  /*! @azure/msal-node v7.2.3 2026-11-18 */
+  /*! @azure/msal-common v16.17.0 2026-11-18 */
+
 depd/index.js:
   /*!
    * depd
@@ -314,13 +321,6 @@ serve-static/index.js:
    * Copyright(c) 2014-2016 Douglas Christopher Wilson
    * MIT Licensed
    */
-
-safe-buffer/index.js:
-  /*! safe-buffer. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> */
-
-@azure/msal-node/lib/msal-node.cjs:
-  /*! @azure/msal-node v7.2.3 2026-11-18 */
-  /*! @azure/msal-common v16.17.0 2026-11-18 */
 
 object-assign/index.js:
   /*

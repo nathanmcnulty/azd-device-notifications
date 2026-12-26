@@ -377,7 +377,7 @@ Describe 'Lifecycle safety contracts' {
         $source.engines.node | Should -BeExactly '26.x'
         $runtime.engines.node | Should -BeExactly $source.engines.node
         $lock.packages[''].engines.node | Should -BeExactly $source.engines.node
-        $source.devDependencies.'@types/node' | Should -Match '^\^26\.'
+        $source.devDependencies.'@types/node' | Should -Match '^26\.'
         $lock.packages[''].devDependencies.'@types/node' | Should -BeExactly $source.devDependencies.'@types/node'
         $lock.packages['node_modules/@types/node'].version | Should -Match '^26\.'
         Get-Content (Join-Path $repoRoot 'src/scripts/bundle.mjs') -Raw | Should -Match "target: 'node26'"
