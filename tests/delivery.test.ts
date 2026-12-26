@@ -448,3 +448,19 @@ describe("delivery shaping", () => {
     expect(() => validateDeliveryConfiguration(webhook, { adminEmails: [], webhookUrl: "http://example.com" })).toThrow("valid HTTPS URL");
   });
 });
+
+it("does not mark a normal queue card or trust marker fields from a queued event", async () => {
+  for (const synthetic of [false, true]) {
+    const event = { ...noncompliantEvent, synthetic, testCard: { marker: "untrusted-marker" } };
+    const send = vi.fn(async () => {});
+    const routing = loadRoutingConfig(JSON.stringify({
+      events: { deviceNoncompliant: { user: ["teamsDm"], admin: [] } }
+    }));
+    await dispatchEvent(event, {
+      routing, history: new MemoryHistory(), environment, bot: { sendToEntraUser: send },
+      logger, graph: { async *pages<T>() { yield [] as T[]; }, async post() {} }, adminEmails: []
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/Test marker|untrusted-marker/);
+  }
+});

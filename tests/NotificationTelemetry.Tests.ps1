@@ -77,6 +77,24 @@ Describe 'Offline paused notification telemetry' {
         $result.traces.syntheticEnds | Should -Be 1
     }
 
+    It 'counts the versioned receipt endpoint as synthetic activity without accepting near matches' {
+        $capture.traces += @(
+            @{ Message = "Executing 'Functions.testNotificationDeliveryReceiptV1' (Reason='HTTP invocation')" }
+            @{ Message = "Executed 'Functions.testNotificationDeliveryReceiptV1' (Failed)" }
+            @{ Message = "Executing 'Functions.testNotificationDeliveryReceiptV10'" }
+        )
+        $capture.requests += @(
+            @{ Name = 'POST /api/test-notification-delivery/receipt-v1' }
+            @{ Name = 'Functions.testNotificationDeliveryReceiptV1' }
+            @{ Name = 'POST /api/test-notification-delivery/receipt-v10' }
+        )
+        $result = Invoke-TelemetryFixture
+        $result.status | Should -BeExactly 'activity-observed'
+        $result.traces.syntheticStarts | Should -Be 1
+        $result.traces.syntheticEnds | Should -Be 1
+        $result.requests.syntheticRequests | Should -Be 2
+    }
+
     It 'counts requests independently of trace starts and counts each request once per function' {
         $capture.requests += @(
             @{ Name = 'dispatchDeviceNotification'; OperationName = 'Functions.dispatchDeviceNotification' }

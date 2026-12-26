@@ -8,34 +8,26 @@
     "build": "tsc -p tsconfig.json",
     "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "vitest run --config vitest.config.ts",
-    "postinstall": "node scripts/patch-botbuilder-zod.mjs",
-    "test:startup": "node scripts/test-botbuilder-startup.mjs"
+    "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@azure/data-tables": "^13.3.0",
     "@azure/functions": "^4.17.1",
-    "@azure/identity": "^4.13.3",
+    "@azure/identity": "^4.14.1",
     "@azure/storage-queue": "^12.32.0",
-    "botbuilder": "4.23.3"
+    "@microsoft/teams.api": "2.2.1",
+    "@microsoft/teams.apps": "2.2.1"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": "26.x"
   },
   "overrides": {
-    "uuid": "^11.1.1",
-    "zod": "4.6.6",
-    "botbuilder": {
-      "htmlparser2": "12.0.0"
-    },
-    "htmlparser2": {
-      "domutils": "4.1.0"
-    }
+    "uuid": "^11.1.1"
   }
 }

@@ -10,7 +10,7 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Keep type definitions aligned with the Node 22 Azure Functions runtime.
+      # Keep type definitions aligned with the Node 26 Azure Functions runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions

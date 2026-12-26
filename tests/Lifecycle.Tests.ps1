@@ -363,15 +363,39 @@ Describe 'Lifecycle safety contracts' {
         }
     }
 
+    It 'keeps the developer, CI, package and bundle targets on Node 26 LTS' {
+        $toolchain = Get-Content (Join-Path $repoRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
+        ([version]$toolchain.validation.testedNodeVersion).Major | Should -Be 26
+        (Get-Content (Join-Path $repoRoot '.nvmrc') -Raw).Trim() | Should -BeExactly '26'
+        foreach ($workflow in 'validate','release') {
+            Get-Content (Join-Path $repoRoot ".github/workflows/$workflow.yml") -Raw |
+                Should -Match "(?m)^\s*node-version: '26\.x'\s*$"
+        }
+        $source = Get-Content (Join-Path $repoRoot 'src/package.json') -Raw | ConvertFrom-Json
+        $runtime = Get-Content (Join-Path $repoRoot 'function-package/package.json') -Raw | ConvertFrom-Json
+        $lock = Get-Content (Join-Path $repoRoot 'src/package-lock.json') -Raw | ConvertFrom-Json -AsHashtable
+        $source.engines.node | Should -BeExactly '26.x'
+        $runtime.engines.node | Should -BeExactly $source.engines.node
+        $lock.packages[''].engines.node | Should -BeExactly $source.engines.node
+        $source.devDependencies.'@types/node' | Should -Match '^\^26\.'
+        $lock.packages[''].devDependencies.'@types/node' | Should -BeExactly $source.devDependencies.'@types/node'
+        $lock.packages['node_modules/@types/node'].version | Should -Match '^26\.'
+        Get-Content (Join-Path $repoRoot 'src/scripts/bundle.mjs') -Raw | Should -Match "target: 'node26'"
+    }
+
     It 'configures the Flex Consumption worker only through functionAppConfig' {
         $resources = Get-Content (Join-Path $repoRoot 'infra/resources.bicep') -Raw
-        $resources | Should -Match "runtime: \{ name: 'node', version: '22' \}"
+        $resources | Should -Match "runtime: \{ name: 'node', version: '26' \}"
         foreach ($unsupportedSetting in @('FUNCTIONS_WORKER_RUNTIME', 'FUNCTIONS_EXTENSION_VERSION', 'ftpsState')) {
             $resources | Should -Not -Match $unsupportedSetting
         }
 
         $compiled = Get-Content (Join-Path $repoRoot 'infra/main.json') -Raw
-        $compiled | Should -Match '"functionAppConfig"'
+        $sites = @(($compiled | ConvertFrom-Json -Depth 100).resources.properties.template.resources |
+            Where-Object kind -EQ 'functionapp,linux')
+        $sites.Count | Should -Be 1
+        $sites[0].properties.functionAppConfig.runtime.name | Should -BeExactly 'node'
+        $sites[0].properties.functionAppConfig.runtime.version | Should -BeExactly '26'
         foreach ($unsupportedSetting in @('FUNCTIONS_WORKER_RUNTIME', 'FUNCTIONS_EXTENSION_VERSION', 'ftpsState')) {
             $compiled | Should -Not -Match $unsupportedSetting
         }

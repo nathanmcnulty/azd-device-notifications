@@ -35,6 +35,18 @@ export interface DeliveryDependencies {
   now?: Date;
 }
 
+export type ExpectedTeamsRoute =
+  | { audience: "user"; transport: "teamsDm" }
+  | { audience: "admin"; transport: "teamsWebhook" };
+
+// Only the paused synthetic caller supplies this in-memory attempt.
+// Keep it separate from queue events, history, log envelopes and provider IDs.
+export interface TestCardAttempt {
+  marker: string;
+  providerAcknowledgement: "unconfirmed" | "acknowledged";
+  recipientReceipt: "unverified";
+}
+
 export interface DeliverySummary {
   selectedRoutes: number;
   deliveredRoutes: number;
@@ -45,9 +57,12 @@ export interface DeliverySummary {
 }
 
 export class DeliveryDispatchError extends AggregateError {
-  constructor(errors: Error[], message: string, readonly summary: DeliverySummary) {
+  constructor(errors: Error[], message: string, summary: DeliverySummary) {
     super(errors, message);
+    this.summary = summary;
   }
+
+  readonly summary: DeliverySummary;
 }
 
 export function validateDeliveryConfiguration(
@@ -94,12 +109,13 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-export function shapeAdaptiveCard(event: DeviceEvent, audience: "user" | "admin", mentions: Array<{ name: string; upn: string }> = [], severity = event.severity): unknown {
+export function shapeAdaptiveCard(event: DeviceEvent, audience: "user" | "admin", mentions: Array<{ name: string; upn: string }> = [], severity = event.severity, testMarker?: string): unknown {
   const links = adminLinks(event);
   const facts = [
     { title: "Device", value: event.device.displayName ?? "Unknown device" },
     { title: "When", value: event.occurredAt },
     { title: "Severity", value: severity },
+    ...(event.synthetic === true && testMarker ? [{ title: "Test marker", value: testMarker }] : []),
     ...(event.complianceState ? [{ title: "Compliance", value: event.complianceState }] : []),
     ...(event.gracePeriodExpirationDateTime ? [{ title: "Grace deadline", value: event.gracePeriodExpirationDateTime }] : [])
   ];
@@ -168,8 +184,8 @@ function classifyDeliveryFailure(error: unknown): {
   };
 }
 
-async function deliver(event: DeviceEvent, route: DeliveryRoute, dependencies: DeliveryDependencies): Promise<boolean> {
-  const card = shapeAdaptiveCard(event, route.audience, route.transport === "teamsWebhook" ? dependencies.routing.adminMentions : [], route.severity);
+async function deliver(event: DeviceEvent, route: DeliveryRoute, dependencies: DeliveryDependencies, testMarker?: string): Promise<boolean> {
+  const card = shapeAdaptiveCard(event, route.audience, route.transport === "teamsWebhook" ? dependencies.routing.adminMentions : [], route.severity, testMarker);
   if (route.transport === "teamsDm") {
     if (route.audience !== "user" || !event.owner?.id) return false;
     await dependencies.bot.sendToEntraUser(event.owner.id, card);
@@ -205,7 +221,12 @@ async function deliver(event: DeviceEvent, route: DeliveryRoute, dependencies: D
   return true;
 }
 
-export async function dispatchEvent(event: DeviceEvent, dependencies: DeliveryDependencies): Promise<DeliverySummary> {
+export async function dispatchEvent(
+  event: DeviceEvent,
+  dependencies: DeliveryDependencies,
+  startTestCard?: () => TestCardAttempt,
+  expectedRoute?: ExpectedTeamsRoute
+): Promise<DeliverySummary> {
   const summary: DeliverySummary = {
     selectedRoutes: 0, deliveredRoutes: 0, alreadyDeliveredRoutes: 0, unavailableRoutes: 0, routes: []
   };
@@ -230,6 +251,12 @@ export async function dispatchEvent(event: DeviceEvent, dependencies: DeliveryDe
   const failures: Error[] = [];
   const envelope = normalizeDeviceNotification(event, dependencies.environment);
   const routes = routeEvent(event, dependencies.routing, dependencies.now);
+  // Guard the exact array iterated below, after suppression and quiet hours.
+  // A mismatch must not allocate a history entry, a marker or a transport call.
+  if (expectedRoute && (routes.length !== 1 || routes[0].audience !== expectedRoute.audience ||
+      routes[0].transport !== expectedRoute.transport)) {
+    return { ...summary, suppressedReason: "expected Teams route not selected" };
+  }
   summary.selectedRoutes = routes.length;
   for (const route of routes) {
     const startedAt = Date.now();
@@ -275,7 +302,13 @@ export async function dispatchEvent(event: DeviceEvent, dependencies: DeliveryDe
       reservationEtag = reservation.etag;
       reservationEtag = await dependencies.history.markDeliveryStarted(key, reservation.etag);
       sendStarted = true;
-      if (await deliver(event, route, dependencies)) {
+      const testCard = event.synthetic === true && routes.length === 1 &&
+        (route.transport === "teamsDm" || route.transport === "teamsWebhook")
+        ? startTestCard?.() : undefined;
+      if (await deliver(event, route, dependencies, testCard?.marker)) {
+        // A successful transport return is distinct from history completion
+        // and cannot establish that anyone observed the card.
+        if (testCard) testCard.providerAcknowledgement = "acknowledged";
         await dependencies.history.completeDelivery(key, reservationEtag, (dependencies.now ?? new Date()).toISOString());
         reservationEtag = undefined;
         summary.deliveredRoutes++;

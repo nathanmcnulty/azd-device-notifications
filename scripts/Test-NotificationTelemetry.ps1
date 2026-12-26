@@ -106,14 +106,14 @@ if ($traces -is [array]) {
             }
         }
 
-        $invocation = [regex]::Match($message, "\A(Executing|Executed) 'Functions\.(dispatchDeviceNotification|testNotificationDelivery|pollDirectoryAudits|pollManagedDevices)'(?=\s|\z)")
+        $invocation = [regex]::Match($message, "\A(Executing|Executed) 'Functions\.(dispatchDeviceNotification|testNotificationDelivery(?:ReceiptV1)?|pollDirectoryAudits|pollManagedDevices)'(?=\s|\z)")
         if (-not $invocation.Success) { continue }
         $starting = [string]::Equals($invocation.Groups[1].Value, 'Executing', $ordinal)
         switch -CaseSensitive ($invocation.Groups[2].Value) {
             'dispatchDeviceNotification' {
                 if ($starting) { $traceCounts.dispatchStarts++ } else { $traceCounts.dispatchEnds++ }
             }
-            'testNotificationDelivery' {
+            { $_ -cin 'testNotificationDelivery', 'testNotificationDeliveryReceiptV1' } {
                 if ($starting) { $traceCounts.syntheticStarts++ } else { $traceCounts.syntheticEnds++ }
             }
             default {
@@ -140,7 +140,7 @@ if ($requests -is [array]) {
         if ($names.Count -eq 0) { continue }
         $requestCounts.rows++
         if ($names -cmatch '\A(?:Functions\.)?dispatchDeviceNotification\z') { $requestCounts.dispatchRequests++ }
-        if ($names -cmatch '\A(?:(?:Functions\.)?testNotificationDelivery|POST /api/test-notification-delivery)\z') {
+        if ($names -cmatch '\A(?:(?:Functions\.)?testNotificationDelivery(?:ReceiptV1)?|POST /api/test-notification-delivery(?:/receipt-v1)?)\z') {
             $requestCounts.syntheticRequests++
         }
     }

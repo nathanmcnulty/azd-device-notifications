@@ -2,9 +2,10 @@ import { TableClient, type TableEntity } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
 import { QueueClient } from "@azure/storage-queue";
 import type {
-  ConversationRepository, DeliveryReservation, DeviceEvent, DeviceSnapshot, NotificationHistoryRepository, OutboxRepository,
+  ConversationRepository, InstallationChange, DeliveryReservation, DeviceEvent, DeviceSnapshot, NotificationHistoryRepository, OutboxRepository,
   SnapshotRepository, WatermarkRepository
 } from "./domain.js";
+import { nextInstallation, readInstallation } from "./teams-installation.js";
 
 interface ValueEntity extends TableEntity {
   value: string;
@@ -101,37 +102,44 @@ export class AzureStateRepository implements WatermarkRepository, SnapshotReposi
     }
   }
 
+  private async conversationRow(ownerObjectId: string) {
+    await this.ready;
+    try {
+      return await this.state.getEntity<ValueEntity>("conversation", ownerObjectId);
+    } catch (error) {
+      if (!hasStatus(error, 404)) throw error;
+      return undefined;
+    }
+  }
+
   async getConversation(ownerObjectId: string): Promise<unknown | undefined> {
-    await this.ready;
-    try {
-      const entity = await this.state.getEntity<ValueEntity>("conversation", ownerObjectId);
-      return JSON.parse(entity.value) as unknown;
-    } catch (error) {
-      if (typeof error === "object" && error !== null && "statusCode" in error && (error as { statusCode?: number }).statusCode === 404) return undefined;
-      throw error;
-    }
+    const row = await this.conversationRow(ownerObjectId);
+    return row && readInstallation(row.value, ownerObjectId)?.active?.reference;
   }
 
-  async putConversation(ownerObjectId: string, reference: unknown): Promise<void> {
-    await this.ready;
-    await this.state.upsertEntity({ partitionKey: "conversation", rowKey: ownerObjectId, value: JSON.stringify(reference) }, "Replace");
-  }
-
-  async deleteConversation(ownerObjectId: string, conversationId: string, tenantId: string): Promise<void> {
-    await this.ready;
-    try {
-      const entity = await this.state.getEntity<ValueEntity>("conversation", ownerObjectId);
-      const reference = JSON.parse(entity.value) as {
-        user?: { aadObjectId?: unknown };
-        conversation?: { id?: unknown; tenantId?: unknown };
-      } | null;
-      if (reference?.user?.aadObjectId !== ownerObjectId ||
-        reference.conversation?.id !== conversationId || reference.conversation?.tenantId !== tenantId ||
-        !entity.etag || entity.etag.trim() === "" || entity.etag.trim() === "*") return;
-      await this.state.deleteEntity("conversation", ownerObjectId, { etag: entity.etag });
-    } catch (error) {
-      if (!hasStatus(error, 404) && !hasStatus(error, 412)) throw error;
+  async applyInstallation(change: InstallationChange): Promise<void> {
+    const rowKey = change.ownerObjectId;
+    // Re-evaluate ordering only on a definite conditional-write collision.
+    // Never upsert, reuse a stale decision or replay an uncertain write.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await this.conversationRow(rowKey);
+      const next = nextInstallation(row, change);
+      if (!next) return;
+      const entity = { partitionKey: "conversation", rowKey, value: JSON.stringify(next) };
+      try {
+        if (!row) {
+          await this.state.createEntity(entity);
+        } else {
+          const etag = row.etag;
+          if (!etag?.trim() || etag.trim() === "*") throw new Error("ConversationVersionUnavailable");
+          await this.state.updateEntity(entity, "Replace", { etag });
+        }
+        return;
+      } catch (error) {
+        if (!hasStatus(error, row ? 412 : 409)) throw error;
+      }
     }
+    throw new Error("ConversationVersionConflict");
   }
 
   async reserve(fingerprint: string, event: DeviceEvent): Promise<"reserved" | "published" | "pending"> {

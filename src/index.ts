@@ -4,12 +4,11 @@ import { ManagedIdentityTeamsBot } from "./bot.js";
 import { boundedNumber } from "./configuration.js";
 import { dispatchEvent, validateDeliveryConfiguration } from "./delivery.js";
 import { GraphClient } from "./graph.js";
-import { readBoundedJsonObject } from "./http-body.js";
 import { loadNotificationEnvironment } from "./notification-contracts.js";
 import { pollDirectoryAudits, pollManagedDevices } from "./pollers.js";
 import { AzureStateRepository } from "./repositories.js";
 import { loadRoutingConfig } from "./routing.js";
-import { runSyntheticDeliveryProof } from "./synthetic.js";
+import { syntheticDeliveryEndpoint } from "./synthetic.js";
 
 app.setup({ enableHttpStream: true });
 
@@ -86,16 +85,10 @@ app.http("teamsMessages", {
   handler: (request) => bot.handle(request)
 });
 
-app.http("testNotificationDelivery", {
-  route: "test-notification-delivery",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: async (request, context) => {
-    const parsed = await readBoundedJsonObject(request);
-    if (parsed.response) return parsed.response;
-    return runSyntheticDeliveryProof(parsed.body, {
-      graph, bot, history: state, logger: logger(context), routing, adminEmails, webhookUrl, emailSenderUpn,
-      environment: notificationEnvironment
-    }, collectionEnabled);
-  }
+const syntheticDependencies = (context: InvocationContext) => ({
+  graph, bot, history: state, logger: logger(context), routing, adminEmails, webhookUrl, emailSenderUpn,
+  environment: notificationEnvironment
 });
+
+app.http("testNotificationDelivery", syntheticDeliveryEndpoint("standard", syntheticDependencies, collectionEnabled));
+app.http("testNotificationDeliveryReceiptV1", syntheticDeliveryEndpoint("receipt-v1", syntheticDependencies, collectionEnabled));
