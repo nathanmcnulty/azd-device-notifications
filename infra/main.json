@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "14566662302031767285"
+      "templateHash": "3562748383397209627"
     }
   },
   "parameters": {
@@ -160,7 +160,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "9901193307382985859"
+              "templateHash": "1810175197492970433"
             }
           },
           "parameters": {
@@ -421,7 +421,7 @@
                   },
                   "runtime": {
                     "name": "node",
-                    "version": "22"
+                    "version": "26"
                   },
                   "scaleAndConcurrency": {
                     "maximumInstanceCount": 10,

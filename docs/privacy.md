@@ -10,7 +10,7 @@ The service stores only fields needed to correlate, route, and audit notificatio
 - device IDs/names, operating system, ownership, compliance state, and grace deadline;
 - actor or owner object IDs, UPNs, display names, and email addresses when Graph supplies them;
 - poll watermarks and managed-device snapshots;
-- Teams conversation references, which include routing identifiers needed for proactive messages;
+- Teams conversation references with the routing identifiers needed for proactive messages and the installation event times used to reject stale callbacks. A matching removal discards routing data and retains the owner row key, tenant ID and latest event time until approved purge. Purging that row also removes its protection against older installation callbacks;
 - audience/transport delivery keys and timestamps;
 - queued and poison events awaiting delivery or investigation.
 

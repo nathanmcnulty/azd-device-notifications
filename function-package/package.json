@@ -4,6 +4,6 @@
   "private": true,
   "main": "index.cjs",
   "engines": {
-    "node": ">=22"
+    "node": "26.x"
   }
 }

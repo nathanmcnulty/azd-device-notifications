@@ -15,24 +15,30 @@ function Test-GraphNotFound {
     $candidates = @()
     foreach ($propertyName in @('ResponseStatusCode', 'StatusCode')) {
         $property = $exception.PSObject.Properties[$propertyName]
-        if ($property) { $candidates += $property.Value }
+        if ($property) { $candidates += ,$property.Value }
     }
     $responseProperty = $exception.PSObject.Properties['Response']
     if ($responseProperty -and $responseProperty.Value) {
         $statusProperty = $responseProperty.Value.PSObject.Properties['StatusCode']
-        if ($statusProperty) { $candidates += $statusProperty.Value }
+        if ($statusProperty) { $candidates += ,$statusProperty.Value }
     }
+    if (-not $candidates.Count) { return $false }
     foreach ($candidate in $candidates) {
-        if ($null -ne $candidate -and [int]$candidate -eq 404) { return $true }
+        if (($candidate -isnot [int] -and $candidate -isnot [Net.HttpStatusCode]) -or
+            [int]$candidate -ne 404) { return $false }
     }
-    return $false
+    return $true
 }
 
 function Invoke-GraphGetOrNull {
     param([Parameter(Mandatory)][string] $Uri)
 
     try {
-        return Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType PSObject
+        $result = Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType PSObject
+        if ($null -eq $result -or $result.GetType() -ne [System.Management.Automation.PSCustomObject]) {
+            throw 'Missing or invalid Graph response. Cleanup receipts were preserved.'
+        }
+        return $result
     }
     catch {
         if (Test-GraphNotFound $_) { return $null }
@@ -43,11 +49,16 @@ function Invoke-GraphGetOrNull {
 function Wait-TeamsGraphResourceAbsent {
     param(
         [Parameter(Mandatory)][string] $Uri,
-        [Parameter(Mandatory)][string] $Description
+        [Parameter(Mandatory)][string] $Description,
+        [Parameter(Mandatory)][string] $ExpectedId
     )
 
     for ($attempt = 1; $attempt -le 12; $attempt++) {
-        if ($null -eq (Invoke-GraphGetOrNull -Uri $Uri)) { return }
+        $remaining = Invoke-GraphGetOrNull -Uri $Uri
+        if ($null -eq $remaining) { return }
+        if ($remaining.id -isnot [string] -or -not [string]::Equals($remaining.id, $ExpectedId, [StringComparison]::Ordinal)) {
+            throw 'Unexpected resource during removal. Cleanup receipts were preserved.'
+        }
         if ($attempt -lt 12) { Start-Sleep -Seconds 5 }
     }
     throw "$Description still exists after the delete request. Cleanup receipts were preserved."
@@ -124,18 +135,7 @@ foreach ($scope in $requiredScopes) {
 
 $targetUserId = [uri]::EscapeDataString($env:DEVICE_NOTIFICATION_TEAMS_USER_ID)
 
-function Get-MatchingInstallations {
-    $encodedFilter = [uri]::EscapeDataString("teamsApp/externalId eq '$($env:AZURE_WORKLOAD_CLIENT_ID)'")
-    $uri = "/v1.0/users/$targetUserId/teamwork/installedApps?`$filter=$encodedFilter&`$expand=teamsApp"
-    $matches = @()
-    do {
-        $response = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType PSObject
-        $matches += @($response.value)
-        $nextLinkProperty = $response.PSObject.Properties['@odata.nextLink']
-        $uri = if ($nextLinkProperty) { [string]$nextLinkProperty.Value } else { $null }
-    } while ($uri)
-    return @($matches)
-}
+. (Join-Path $PSScriptRoot 'Teams.PersonalInstallation.ps1')
 
 $catalogOwnership = $env:DEVICE_NOTIFICATION_TEAMS_CATALOG_OWNERSHIP
 $catalogApp = $null
@@ -153,59 +153,69 @@ if ($env:DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID) {
 } else {
     throw "Catalog ownership '$catalogOwnership' requires a recorded catalog app ID."
 }
-if ($catalogApp -and ([string]$catalogApp.externalId -ine $env:AZURE_WORKLOAD_CLIENT_ID -or
-        [string]$catalogApp.distributionMethod -ine 'organization')) {
+if ($null -ne $catalogApp -and ($catalogApp.id -isnot [string] -or [string]::IsNullOrWhiteSpace($catalogApp.id) -or
+        $catalogApp.externalId -isnot [string] -or $catalogApp.externalId -ine $env:AZURE_WORKLOAD_CLIENT_ID -or
+        $catalogApp.distributionMethod -isnot [string] -or $catalogApp.distributionMethod -ine 'organization')) {
     throw 'The recorded catalog app does not resolve to the exact deployed organization app.'
 }
-if ($catalogApp -and $env:DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID -and
-    [string]$catalogApp.id -ine $env:DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID) {
+$catalogId = $env:DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID
+if ($catalogApp -and $catalogId -and -not [string]::Equals($catalogApp.id, $catalogId, [StringComparison]::Ordinal)) {
     throw 'The resolved catalog app ID does not match the recorded catalog app ID.'
 }
 
 $installOwnership = $env:DEVICE_NOTIFICATION_TEAMS_INSTALL_OWNERSHIP
 $installation = $null
-$installationUri = $null
 if ($installOwnership) {
-    if ($env:DEVICE_NOTIFICATION_TEAMS_INSTALLATION_ID) {
-        $installationUri = "/v1.0/users/$targetUserId/teamwork/installedApps/$($env:DEVICE_NOTIFICATION_TEAMS_INSTALLATION_ID)"
-        $installation = Invoke-GraphGetOrNull -Uri "${installationUri}?`$expand=teamsApp"
-    } elseif ($installOwnership -eq 'create-pending') {
-        $installationMatches = @(Get-MatchingInstallations)
-        if ($installationMatches.Count -gt 1) { throw 'More than one personal installation matches the recorded workload identity.' }
-        if ($installationMatches.Count -eq 1) {
-            $installation = $installationMatches[0]
-            $installationUri = "/v1.0/users/$targetUserId/teamwork/installedApps/$($installation.id)"
-        }
-    } else {
-        throw "Installation ownership '$installOwnership' requires a recorded installation ID."
+    $installationId = $env:DEVICE_NOTIFICATION_TEAMS_INSTALLATION_ID
+    if ($installOwnership -eq 'create-pending') {
+        throw 'Pending personal installation is not proof of creation. Verify ownership before cleanup. Receipts were preserved.'
     }
-}
-if ($installation -and [string]$installation.teamsApp.externalId -ine $env:AZURE_WORKLOAD_CLIENT_ID) {
-    throw 'The recorded personal installation does not reference the exact deployed Teams app.'
-}
-if ($installation -and $catalogApp -and [string]$installation.teamsApp.id -and
-    [string]$installation.teamsApp.id -ine [string]$catalogApp.id) {
-    throw 'The recorded personal installation does not reference the exact catalog app.'
+    if ($installOwnership -cnotin @('created', 'adopted') -or
+        [string]::IsNullOrWhiteSpace($installationId) -or $installationId -in @('.', '..') -or
+        [string]::IsNullOrWhiteSpace($catalogId)) {
+        throw 'Personal cleanup requires a recorded ownership, installation ID and catalog ID.'
+    }
+
+    # Discovery can veto deletion, never choose its target.
+    $installationUri = "/v1.0/users/$targetUserId/teamwork/installedApps/$([uri]::EscapeDataString($installationId))"
+    $listed = Get-TeamsPersonalInstallation $targetUserId $catalogId
+    $installation = Invoke-GraphGetOrNull -Uri "${installationUri}?`$expand=teamsApp"
+    if ($null -ne $listed -or $null -ne $installation) {
+        Assert-TeamsPersonalInstallation $listed $catalogId $installationId
+        Assert-TeamsPersonalInstallation $installation $catalogId $installationId
+    }
+} elseif ($catalogApp -and $catalogOwnership -in @('create-pending', 'created') -and
+    $null -ne (Get-TeamsPersonalInstallation $targetUserId $catalogApp.id)) {
+    throw 'Cannot remove a catalog app with an unrecorded personal installation.'
 }
 if ($installation -and $installOwnership -eq 'adopted' -and
     $catalogOwnership -in @('create-pending', 'created')) {
     throw 'The catalog app cannot be removed while its recorded personal installation is adopted.'
 }
 
-if ($installation -and $installOwnership -in @('create-pending', 'created') -and
-    $PSCmdlet.ShouldProcess($installation.id, 'Remove solution-owned personal Teams app installation')) {
-    Invoke-MgGraphRequest -Method DELETE -Uri $installationUri | Out-Null
-    Wait-TeamsGraphResourceAbsent -Uri $installationUri -Description "Personal Teams app installation '$($installation.id)'"
+if ($installation -and $installOwnership -ceq 'created') {
+    if ($PSCmdlet.ShouldProcess($installation.id, 'Remove solution-owned personal Teams app installation')) {
+        Invoke-MgGraphRequest -Method DELETE -Uri $installationUri | Out-Null
+        Wait-TeamsGraphResourceAbsent -Uri $installationUri -ExpectedId $installationId -Description "Personal Teams app installation '$($installation.id)'"
+        if ($null -ne (Get-TeamsPersonalInstallation $targetUserId $catalogId)) {
+            throw 'A personal installation remains after deletion. Cleanup receipts were preserved.'
+        }
+    } elseif (-not $WhatIfPreference) {
+        throw 'Personal installation removal was declined. Cleanup receipts were preserved.'
+    }
 }
 
-if ($catalogApp -and $catalogOwnership -in @('create-pending', 'created') -and
-    $PSCmdlet.ShouldProcess($catalogApp.id, 'Remove solution-owned Teams catalog app')) {
-    $catalogUri = "/v1.0/appCatalogs/teamsApps/$($catalogApp.id)"
-    Invoke-MgGraphRequest -Method DELETE -Uri $catalogUri | Out-Null
-    Wait-TeamsGraphResourceAbsent -Uri $catalogUri -Description "Teams catalog app '$($catalogApp.id)'"
+if ($catalogApp -and $catalogOwnership -in @('create-pending', 'created')) {
+    if ($PSCmdlet.ShouldProcess($catalogApp.id, 'Remove solution-owned Teams catalog app')) {
+        $catalogUri = "/v1.0/appCatalogs/teamsApps/$($catalogApp.id)"
+        Invoke-MgGraphRequest -Method DELETE -Uri $catalogUri | Out-Null
+        Wait-TeamsGraphResourceAbsent -Uri $catalogUri -ExpectedId $catalogApp.id -Description "Teams catalog app '$($catalogApp.id)'"
+    } elseif (-not $WhatIfPreference) {
+        throw 'Catalog removal was declined. Cleanup receipts were preserved.'
+    }
 }
 
 if (-not $WhatIfPreference) {
     foreach ($name in $stateNames) { Set-AzdEnvironmentValue $name '' }
+    Write-Host 'Recorded solution-owned Teams personal-app objects are absent. Adopted objects were preserved.'
 }
-Write-Host 'Recorded solution-owned Teams personal-app objects are absent; adopted objects were preserved.'
