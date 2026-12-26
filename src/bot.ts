@@ -16,6 +16,7 @@ import {
   type Logger,
 } from "./domain.js";
 import type { TeamsBotSender } from "./delivery.js";
+import { installationTime } from "./teams-installation.js";
 import { readBoundedJsonObject } from "./http-body.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -205,22 +206,23 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
     const from = record(activity?.from);
     const recipient = record(activity?.recipient);
     if (
-      activity?.channelId !== "msteams" ||
+      activity?.type !== "installationUpdate" ||
+      (activity.action !== "add" && activity.action !== "remove") ||
+      activity.channelId !== "msteams" ||
       normalizedUuid(activityTenant?.id) !== this.tenantId ||
       conversation?.conversationType !== "personal" ||
-      conversation.isGroup === true ||
+      (conversation.isGroup !== undefined && conversation.isGroup !== false) ||
       (conversation.tenantId !== undefined &&
         normalizedUuid(conversation.tenantId) !== this.tenantId)
     )
       return;
 
     const ownerObjectId = normalizedUuid(from?.aadObjectId);
-    if (!ownerObjectId || !nonemptyString(conversation.id)) return;
-    if (
-      activity.type === "installationUpdate" &&
-      activity.action === "remove"
-    ) {
-      await this.conversations.deleteConversation(ownerObjectId, conversation.id, this.tenantId);
+    const at = installationTime(activity.timestamp);
+    if (!ownerObjectId || !nonemptyString(conversation.id) || !at) return;
+    const scope = { ownerObjectId, tenantId: this.tenantId, conversationId: conversation.id, at };
+    if (activity.action === "remove") {
+      await this.conversations.applyInstallation({ ...scope, action: "remove" });
       return;
     }
     if (
@@ -230,21 +232,20 @@ export class ManagedIdentityTeamsBot implements TeamsBotSender {
     )
       return;
 
-    const reference = record(context.ref) ?? {};
-    const referenceConversation = record(reference.conversation) ?? {};
-    const referenceUser = record(reference.user) ?? {};
-    await this.conversations.putConversation(ownerObjectId, {
-      ...reference,
-      channelId: "msteams",
-      serviceUrl: activity.serviceUrl,
-      bot: { id: recipient.id, role: "bot" },
-      user: { ...referenceUser, id: from.id, aadObjectId: ownerObjectId },
-      conversation: {
-        ...referenceConversation,
-        id: conversation.id,
-        isGroup: false,
-        conversationType: "personal",
-        tenantId: this.tenantId,
+    await this.conversations.applyInstallation({
+      ...scope,
+      action: "add",
+      reference: {
+        channelId: "msteams",
+        serviceUrl: activity.serviceUrl,
+        bot: { id: recipient.id, role: "bot" },
+        user: { id: from.id, aadObjectId: ownerObjectId },
+        conversation: {
+          id: conversation.id,
+          isGroup: false,
+          conversationType: "personal",
+          tenantId: this.tenantId,
+        },
       },
     });
   }

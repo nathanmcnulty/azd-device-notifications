@@ -11,6 +11,8 @@ const owner = "22222222-2222-4222-8222-222222222222";
 const appId = "33333333-3333-4333-8333-333333333333";
 const message = {
   type: "installationUpdate",
+  action: "add",
+  timestamp: "2026-01-01T00:00:01Z",
   channelId: "msteams",
   channelData: { tenant: { id: tenant } },
   from: { id: "fixture-user", aadObjectId: owner },
@@ -34,8 +36,7 @@ function input(body: string) {
 function repository() {
   return {
     getConversation: async () => undefined,
-    putConversation: async () => {},
-    deleteConversation: async () => {},
+    applyInstallation: async () => {},
   };
 }
 
@@ -157,8 +158,8 @@ describe("Teams endpoint before SDK authentication", () => {
       tenant,
       {
         ...repository(),
-        async putConversation(id, reference) {
-          writes.push({ id, reference });
+        async applyInstallation(change) {
+          writes.push(change);
         },
       },
       logger,
@@ -170,7 +171,8 @@ describe("Teams endpoint before SDK authentication", () => {
     expect(sdk.requestCalls).toBe(1);
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({
-      id: owner,
+      ownerObjectId: owner,
+      action: "add",
       reference: {
         channelId: "msteams",
         conversation: { id: "fixture-conversation", tenantId: tenant },
@@ -189,11 +191,8 @@ describe("Teams endpoint before SDK authentication", () => {
           calls.push("get");
           return undefined;
         },
-        async putConversation() {
-          calls.push("put");
-        },
-        async deleteConversation() {
-          calls.push("delete");
+        async applyInstallation() {
+          calls.push("installation");
         },
       },
       logger,

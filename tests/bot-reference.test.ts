@@ -1,3 +1,4 @@
+import type { InstallationChange } from "../src/domain.js";
 import assert from "node:assert/strict";
 import { it as test } from "vitest";
 import azureFunctions from "@azure/functions";
@@ -11,6 +12,7 @@ const foreign = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 interface TestActivity {
   type: string;
   action?: string;
+  timestamp?: string;
   channelId: string;
   channelData: { tenant: { id: string } };
   from: { id: string; name: string; aadObjectId?: string };
@@ -28,6 +30,8 @@ interface TestActivity {
 function activity(): TestActivity {
   return {
     type: "installationUpdate",
+    action: "add",
+    timestamp: "2026-01-01T00:00:01Z",
     channelId: "msteams",
     channelData: { tenant: { id: tenant } },
     from: {
@@ -71,16 +75,12 @@ function fixture(initial?: unknown) {
       reads.push(id);
       return stored;
     },
-    async putConversation(id: string, value: unknown) {
-      calls.push("put");
-      writtenOwners.push(id);
-      stored = value;
-    },
-    async deleteConversation(id: string, conversationId: string, tenantId: string) {
-      calls.push("delete");
-      writtenOwners.push(id);
-      assert.equal(conversationId, "fixture-conversation");
-      assert.equal(tenantId, tenant);
+    async applyInstallation(change: InstallationChange) {
+      writtenOwners.push(change.ownerObjectId);
+      assert.equal(change.conversationId, "fixture-conversation");
+      assert.equal(change.tenantId, tenant);
+      calls.push(change.action);
+      stored = change.action === "add" ? change.reference : undefined;
     },
   };
   const sdk = createTestTeamsApp();
@@ -109,7 +109,7 @@ test("simulated authenticated personal installation capture stores a scoped refe
   assert.equal(stored.conversation.tenantId, tenant);
   assert.equal(stored.user.aadObjectId, owner);
   assert.equal(stored.conversation.id, "fixture-conversation");
-  assert.deepEqual(f.calls, ["put"]);
+  assert.deepEqual(f.calls, ["add"]);
   assert.equal(f.sdk.initializationCalls, 1);
 });
 
@@ -157,7 +157,7 @@ for (const valid of [true, false]) {
     if (!valid) message.channelData = { tenant: { id: foreign } };
     const f = fixture();
     await f.bot.handle(input(message));
-    assert.deepEqual(f.calls, valid ? ["delete"] : []);
+    assert.deepEqual(f.calls, valid ? ["remove"] : []);
     assert.deepEqual(f.writtenOwners, valid ? [owner] : []);
   });
 }

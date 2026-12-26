@@ -129399,6 +129399,50 @@ var ProviderRequestError = class extends Error {
   operationId;
 };
 
+// teams-installation.ts
+function installationTime(value) {
+  if (value instanceof Date && Number.isFinite(value.getTime())) value = value.toISOString();
+  if (typeof value !== "string") return void 0;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?:Z|\+00:00)$/.exec(value);
+  if (!match) return void 0;
+  const seconds = match[1] + ".000Z";
+  const date = new Date(seconds);
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== seconds) return void 0;
+  return match[1] + "." + (match[2] ?? "").padEnd(9, "0") + "Z";
+}
+function matchesOwner(reference, owner, tenant) {
+  return reference?.user?.aadObjectId === owner && reference.conversation?.tenantId === tenant && typeof reference.conversation.id === "string" && reference.conversation.id.trim() !== "";
+}
+function readInstallation(value, owner) {
+  const state5 = JSON.parse(value);
+  if (!state5 || typeof state5.tenantId !== "string" || !state5.latestAt || installationTime(state5.latestAt) !== state5.latestAt) return void 0;
+  if (state5.active !== void 0 && (!state5.active?.at || installationTime(state5.active.at) !== state5.active.at || state5.active.at > state5.latestAt || !matchesOwner(state5.active.reference, owner, state5.tenantId))) return void 0;
+  return state5;
+}
+function nextInstallation(row, change) {
+  const { ownerObjectId, tenantId, conversationId, at } = change;
+  if (!at || installationTime(at) !== at) return void 0;
+  let current;
+  if (row) {
+    current = readInstallation(row.value, ownerObjectId);
+    if (!current) {
+      const legacy = JSON.parse(row.value);
+      const written = installationTime(row.timestamp);
+      if (!legacy || typeof legacy !== "object" || "latestAt" in legacy || "active" in legacy || !written || at <= written || !matchesOwner(legacy, ownerObjectId, tenantId) || change.action === "remove" && legacy.conversation.id !== conversationId) return void 0;
+    } else if (current.tenantId !== tenantId) return void 0;
+  }
+  if (change.action === "add") {
+    if (!matchesOwner(change.reference, ownerObjectId, tenantId) || change.reference.conversation.id !== conversationId || current && at <= current.latestAt) return void 0;
+    return { tenantId, latestAt: at, active: { at, reference: change.reference } };
+  }
+  const active = current?.active;
+  if (current && active && active.reference.conversation.id === conversationId && at >= active.at) {
+    return { tenantId, latestAt: current.latestAt > at ? current.latestAt : at };
+  }
+  if (current && at <= current.latestAt) return void 0;
+  return { tenantId, latestAt: at, active };
+}
+
 // http-body.ts
 var MAX_HTTP_BODY_BYTES = 256 * 1024;
 async function readBoundedJsonObject(request) {
@@ -129579,31 +129623,32 @@ var ManagedIdentityTeamsBot = class {
     const conversation = record(activity?.conversation);
     const from = record(activity?.from);
     const recipient = record(activity?.recipient);
-    if (activity?.channelId !== "msteams" || normalizedUuid(activityTenant?.id) !== this.tenantId || conversation?.conversationType !== "personal" || conversation.isGroup === true || conversation.tenantId !== void 0 && normalizedUuid(conversation.tenantId) !== this.tenantId)
+    if (activity?.type !== "installationUpdate" || activity.action !== "add" && activity.action !== "remove" || activity.channelId !== "msteams" || normalizedUuid(activityTenant?.id) !== this.tenantId || conversation?.conversationType !== "personal" || conversation.isGroup !== void 0 && conversation.isGroup !== false || conversation.tenantId !== void 0 && normalizedUuid(conversation.tenantId) !== this.tenantId)
       return;
     const ownerObjectId = normalizedUuid(from?.aadObjectId);
-    if (!ownerObjectId || !nonemptyString(conversation.id)) return;
-    if (activity.type === "installationUpdate" && activity.action === "remove") {
-      await this.conversations.deleteConversation(ownerObjectId, conversation.id, this.tenantId);
+    const at = installationTime(activity.timestamp);
+    if (!ownerObjectId || !nonemptyString(conversation.id) || !at) return;
+    const scope = { ownerObjectId, tenantId: this.tenantId, conversationId: conversation.id, at };
+    if (activity.action === "remove") {
+      await this.conversations.applyInstallation({ ...scope, action: "remove" });
       return;
     }
     if (!nonemptyString(from?.id) || !nonemptyString(recipient?.id) || !nonemptyString(activity.serviceUrl))
       return;
-    const reference = record(context3.ref) ?? {};
-    const referenceConversation = record(reference.conversation) ?? {};
-    const referenceUser = record(reference.user) ?? {};
-    await this.conversations.putConversation(ownerObjectId, {
-      ...reference,
-      channelId: "msteams",
-      serviceUrl: activity.serviceUrl,
-      bot: { id: recipient.id, role: "bot" },
-      user: { ...referenceUser, id: from.id, aadObjectId: ownerObjectId },
-      conversation: {
-        ...referenceConversation,
-        id: conversation.id,
-        isGroup: false,
-        conversationType: "personal",
-        tenantId: this.tenantId
+    await this.conversations.applyInstallation({
+      ...scope,
+      action: "add",
+      reference: {
+        channelId: "msteams",
+        serviceUrl: activity.serviceUrl,
+        bot: { id: recipient.id, role: "bot" },
+        user: { id: from.id, aadObjectId: ownerObjectId },
+        conversation: {
+          id: conversation.id,
+          isGroup: false,
+          conversationType: "personal",
+          tenantId: this.tenantId
+        }
       }
     });
   }
@@ -167931,30 +167976,40 @@ var AzureStateRepository = class {
       throw error;
     }
   }
+  async conversationRow(ownerObjectId) {
+    await this.ready;
+    try {
+      return await this.state.getEntity("conversation", ownerObjectId);
+    } catch (error) {
+      if (!hasStatus(error, 404)) throw error;
+      return void 0;
+    }
+  }
   async getConversation(ownerObjectId) {
-    await this.ready;
-    try {
-      const entity = await this.state.getEntity("conversation", ownerObjectId);
-      return JSON.parse(entity.value);
-    } catch (error) {
-      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) return void 0;
-      throw error;
-    }
+    const row = await this.conversationRow(ownerObjectId);
+    return row && readInstallation(row.value, ownerObjectId)?.active?.reference;
   }
-  async putConversation(ownerObjectId, reference) {
-    await this.ready;
-    await this.state.upsertEntity({ partitionKey: "conversation", rowKey: ownerObjectId, value: JSON.stringify(reference) }, "Replace");
-  }
-  async deleteConversation(ownerObjectId, conversationId, tenantId) {
-    await this.ready;
-    try {
-      const entity = await this.state.getEntity("conversation", ownerObjectId);
-      const reference = JSON.parse(entity.value);
-      if (reference?.user?.aadObjectId !== ownerObjectId || reference.conversation?.id !== conversationId || reference.conversation?.tenantId !== tenantId || !entity.etag || entity.etag.trim() === "" || entity.etag.trim() === "*") return;
-      await this.state.deleteEntity("conversation", ownerObjectId, { etag: entity.etag });
-    } catch (error) {
-      if (!hasStatus(error, 404) && !hasStatus(error, 412)) throw error;
+  async applyInstallation(change) {
+    const rowKey2 = change.ownerObjectId;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await this.conversationRow(rowKey2);
+      const next = nextInstallation(row, change);
+      if (!next) return;
+      const entity = { partitionKey: "conversation", rowKey: rowKey2, value: JSON.stringify(next) };
+      try {
+        if (!row) {
+          await this.state.createEntity(entity);
+        } else {
+          const etag = row.etag;
+          if (!etag?.trim() || etag.trim() === "*") throw new Error("ConversationVersionUnavailable");
+          await this.state.updateEntity(entity, "Replace", { etag });
+        }
+        return;
+      } catch (error) {
+        if (!hasStatus(error, row ? 412 : 409)) throw error;
+      }
     }
+    throw new Error("ConversationVersionConflict");
   }
   async reserve(fingerprint, event) {
     await this.ready;

@@ -59,10 +59,28 @@ export interface SnapshotRepository {
   put(snapshot: DeviceSnapshot): Promise<void>;
 }
 
+export type InstallationChange = {
+  ownerObjectId: string;
+  tenantId: string;
+  conversationId: string;
+  at: string;
+} & (
+  | { action: "remove" }
+  | {
+      action: "add";
+      reference: {
+        channelId: "msteams";
+        serviceUrl: string;
+        bot: { id: string; role: "bot" };
+        user: { id: string; aadObjectId: string };
+        conversation: { id: string; isGroup: false; conversationType: "personal"; tenantId: string };
+      };
+    }
+);
+
 export interface ConversationRepository {
   getConversation(ownerObjectId: string): Promise<unknown | undefined>;
-  putConversation(ownerObjectId: string, reference: unknown): Promise<void>;
-  deleteConversation(ownerObjectId: string, conversationId: string, tenantId: string): Promise<void>;
+  applyInstallation(change: InstallationChange): Promise<void>;
 }
 
 export class PermanentDeliveryError extends Error {}
