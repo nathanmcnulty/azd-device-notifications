@@ -3,6 +3,7 @@ BeforeAll { $script:repoRoot = Split-Path $PSScriptRoot -Parent }
 Describe 'Teams personal app lifecycle contracts' {
     BeforeAll {
         $script:installer = Get-Content (Join-Path $repoRoot 'scripts/Install-TeamsPersonalApp.ps1') -Raw
+        $script:personal = Get-Content (Join-Path $repoRoot 'scripts/Teams.PersonalInstallation.ps1') -Raw
         $script:cleanup = Get-Content (Join-Path $repoRoot 'scripts/Remove-TeamsPersonalApp.ps1') -Raw
     }
 
@@ -96,9 +97,10 @@ Describe 'Teams personal app lifecycle contracts' {
         $installer | Should -Match '\[version\]\$_.version -gt \$packageVersion'
         $installer | Should -Match 'teamsAppDefinition\.version -cne \$packageVersionText'
         $installer | Should -Match "Properties\['@odata\.nextLink'\]"
-        ([regex]::Matches($installer, "Properties\['@odata\.nextLink'\]").Count) | Should -BeGreaterThan 1
+        ([regex]::Matches(($installer + $personal), "Properties\['@odata\.nextLink'\]").Count) | Should -BeGreaterThan 1
         $installer | Should -Match 'recordedAdopted'
-        $installer | Should -Match 'recordedAdoptedInstall'
+        $installer | Should -Match "recordedOwnership -ceq 'adopted' -and"
+        $installer | Should -Match 'Get-TeamsPersonalInstallation'
         $installer | Should -Not -Match 'Update-M365TeamsApp|Connect-MicrosoftTeams'
     }
 
@@ -110,25 +112,27 @@ Describe 'Teams personal app lifecycle contracts' {
         $cleanup | Should -Match "'AppCatalog\.ReadWrite\.All', 'TeamsAppInstallation\.ReadWriteForUser'"
     }
 
-    It 'recovers pending catalog and installation intents by exact workload identity' {
+    It 'recovers pending catalog intent but blocks pending personal cleanup' {
         $cleanup | Should -Match "catalogOwnership -eq 'create-pending'"
         $cleanup | Should -Match ([regex]::Escape('externalId eq ''$($env:AZURE_WORKLOAD_CLIENT_ID)'''))
         $cleanup | Should -Match "installOwnership -eq 'create-pending'"
-        $cleanup | Should -Match 'teamsApp/externalId eq'
-        $cleanup | Should -Match "Properties\['@odata\.nextLink'\]"
+        $cleanup | Should -Match 'Pending personal installation is not proof of creation'
+        $cleanup | Should -Match 'Get-TeamsPersonalInstallation'
+        $personal | Should -Match 'teamsApp/externalId eq'
+        $personal | Should -Match "Properties\['@odata\.nextLink'\]"
         $cleanup | Should -Match 'catalogMatches\.Count -gt 1'
-        $cleanup | Should -Match 'installationMatches\.Count -gt 1'
-        $cleanup | Should -Match 'installation\.teamsApp\.externalId -ine \$env:AZURE_WORKLOAD_CLIENT_ID'
+        $personal | Should -Match 'More than one personal installation'
+        $personal | Should -Match 'Installation\.teamsApp\.externalId, \$env:AZURE_WORKLOAD_CLIENT_ID'
     }
 
     It 'treats only an HTTP 404 as idempotent absence' {
-        $cleanup | Should -Match ([regex]::Escape('[int]$candidate -eq 404'))
+        $cleanup | Should -Match ([regex]::Escape('[int]$candidate -ne 404'))
         $cleanup | Should -Match 'if \(Test-GraphNotFound \$_\) \{ return \$null \}'
         $cleanup | Should -Not -Match "Exception\.Message -notmatch.*404"
     }
 
-    It 'deletes only created or pending objects and preserves adopted objects' {
-        $cleanup | Should -Match "installOwnership -in @\('create-pending', 'created'\)"
+    It 'requires created personal ownership and preserves adopted objects' {
+        $cleanup | Should -Match "installOwnership -ceq 'created'"
         $cleanup | Should -Match "catalogOwnership -in @\('create-pending', 'created'\)"
         $cleanup | Should -Not -Match "-in @\([^\r\n]*'adopted'"
         $cleanup | Should -Match "installOwnership -eq 'adopted'"
