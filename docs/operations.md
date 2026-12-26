@@ -86,6 +86,10 @@ Confirm every synthetic administrator event has a `Succeeded` Workflow run and a
 
 ### Teams personal message
 
+The [Graph personal install API](https://learn.microsoft.com/en-us/graph/api/userteamwork-post-installedapps?view=graph-rest-1.0) documents an empty HTTP 201 response. It does not promise a `Location` header. The installer verifies one installation, the exact recipient, catalog app, workload and requested version through inventory and direct readback. If the response supplies no `Location`, verification can succeed with a warning while ownership stays `create-pending`. A new `created` receipt requires a single scoped `Location` that agrees with the installation ID and all other identity evidence. A conflict or incomplete readback stops the run.
+
+After a lost response or unresolved create, keep the original azd environment and package. Empty inventory can reflect propagation delay. A pending rerun cannot resubmit, upgrade or authorize cleanup. Have the administrator independently reconcile the original request and verify the exact tenant, recipient, app, installation ID and version. Only then may they rerun the installer with the original inputs and `-AdoptExisting` to record a verified existing installation as `adopted`. Cleanup preserves it. If the installation is absent or evidence still conflicts, leave the receipts intact for administrator review. Never clear a pending receipt to retry or mark it `created` by hand.
+
 For the prepared test recipient:
 
 1. Confirm the approved app is installed in personal scope.
@@ -227,7 +231,7 @@ Wait for active Function executions and queues to settle. Preserve poison messag
 ### 2. Remove tenant-side configuration by ownership
 
 - **Exchange:** preview ownership-aware cleanup with `./scripts/Remove-TenantObjects.ps1 -WhatIf`, then run `./scripts/Remove-TenantObjects.ps1`. It removes and verifies absence of exact objects recorded as `created` or `create-pending`, including a partially completed setup where `DEVICE_NOTIFICATION_EXCHANGE_CONFIGURED` was never reached. It preserves `adopted` objects. Do not remove an adopted object without a separate administrator decision.
-- **Teams custom app:** preview ownership-aware cleanup with `./scripts/Remove-TenantObjects.ps1 -WhatIf`, then run it normally. It removes exact personal installations and catalog apps recorded as `created` or `create-pending`, verifies their absence, and preserves `adopted` objects. Tenant app policies remain administrator-owned and are not rewritten by teardown.
+- **Teams custom app:** preview ownership-aware cleanup with `./scripts/Remove-TenantObjects.ps1 -WhatIf`, then run it normally. Personal removal requires an exact `created` receipt. A conflict or `create-pending` personal intent stops cleanup for review. Use the installer’s `-AdoptExisting` only after independently verifying an existing installation. Cleanup retains removal receipts until the exact owned installation returns HTTP 404 and the scoped inventory is empty. Catalog cleanup still covers `created` and `create-pending` apps. Adopted objects are preserved. Tenant app policies remain administrator-owned and are not rewritten by teardown.
 - **Teams Workflow:** an administrator-owned Workflow is never deleted automatically. Disable/delete it or transfer ownership, remove obsolete connections, and rotate/revoke its callback URL.
 
 Retain the azd environment until exact ownership records have been reviewed. Do not infer ownership from a display name alone.
