@@ -18,6 +18,15 @@ Describe 'Release artifact generation' {
                 Should -Be (Get-FileHash -LiteralPath (Join-Path $second $file.Name) -Algorithm SHA256).Hash
         }
 
+        $zip = [System.IO.Compression.ZipFile]::OpenRead(($firstFiles | Where-Object Extension -EQ '.zip').FullName)
+        try {
+            foreach ($entry in $zip.Entries) {
+                # Unix regular file with mode 0644. The high word is stored in the ZIP central directory.
+                (($entry.ExternalAttributes -shr 16) -band 0xffff) | Should -Be 0x81a4 -Because $entry.FullName
+            }
+        }
+        finally { $zip.Dispose() }
+
         $sbom = Get-Content -LiteralPath ($firstFiles | Where-Object Name -Like '*.spdx.json').FullName -Raw |
             ConvertFrom-Json
         $sbom.spdxVersion | Should -Be 'SPDX-2.3'

@@ -1162,7 +1162,7 @@ SOFTWARE.
 AsyncKit is licensed under the MIT license.
 
 ================================================================================
-axios@1.20.0
+axios@1.23.0
 Declared license: MIT
 
 --- LICENSE ---

@@ -60,7 +60,8 @@ try {
             }
             $entry = $archive.CreateEntry($relativePath, [System.IO.Compression.CompressionLevel]::NoCompression)
             $entry.LastWriteTime = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
-            $entry.ExternalAttributes = 0
+            # Store a regular file with Unix permissions 0644 independently of the checkout mode.
+            $entry.ExternalAttributes = 0x81a40000
             $inputStream = [System.IO.File]::OpenRead($sourcePath)
             $entryStream = $entry.Open()
             try { $inputStream.CopyTo($entryStream) }

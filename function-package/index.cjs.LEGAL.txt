@@ -33,7 +33,7 @@ mime-types/index.js:
    */
 
 axios/dist/node/axios.cjs:
-  /*! Axios v1.20.0 Copyright (c) 2026 Matt Zabriskie and contributors */
+  /*! Axios v1.23.0 Copyright (c) 2026 Matt Zabriskie and contributors */
 
 reflect-metadata/Reflect.js:
   /*! *****************************************************************************
