@@ -35,6 +35,10 @@ export interface DeliveryDependencies {
   now?: Date;
 }
 
+export type ExpectedTeamsRoute =
+  | { audience: "user"; transport: "teamsDm" }
+  | { audience: "admin"; transport: "teamsWebhook" };
+
 // Only the paused synthetic caller supplies this in-memory attempt.
 // Keep it separate from queue events, history, log envelopes and provider IDs.
 export interface TestCardAttempt {
@@ -217,7 +221,8 @@ async function deliver(event: DeviceEvent, route: DeliveryRoute, dependencies: D
 export async function dispatchEvent(
   event: DeviceEvent,
   dependencies: DeliveryDependencies,
-  startTestCard?: () => TestCardAttempt
+  startTestCard?: () => TestCardAttempt,
+  expectedRoute?: ExpectedTeamsRoute
 ): Promise<DeliverySummary> {
   const summary: DeliverySummary = {
     selectedRoutes: 0, deliveredRoutes: 0, alreadyDeliveredRoutes: 0, unavailableRoutes: 0, routes: []
@@ -243,6 +248,12 @@ export async function dispatchEvent(
   const failures: Error[] = [];
   const envelope = normalizeDeviceNotification(event, dependencies.environment);
   const routes = routeEvent(event, dependencies.routing, dependencies.now);
+  // Guard the exact array iterated below, after suppression and quiet hours.
+  // A mismatch must not allocate a history entry, a marker or a transport call.
+  if (expectedRoute && (routes.length !== 1 || routes[0].audience !== expectedRoute.audience ||
+      routes[0].transport !== expectedRoute.transport)) {
+    return { ...summary, suppressedReason: "expected Teams route not selected" };
+  }
   summary.selectedRoutes = routes.length;
   for (const route of routes) {
     const startedAt = Date.now();

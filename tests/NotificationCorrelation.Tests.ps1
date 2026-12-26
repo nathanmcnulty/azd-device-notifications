@@ -8,6 +8,7 @@ Describe 'Private synthetic Teams correlation' {
         foreach ($name in 'Test-NotificationDelivery.ps1', 'Configuration.Validation.psm1', 'Notification.Correlation.ps1') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../scripts/$name") -Destination $scripts
         }
+        $endpointFixture = Join-Path $PSScriptRoot 'receipt-endpoint.mjs'
         $wrapper = Join-Path $scripts 'Test-NotificationDelivery.ps1'
         @'
 function Get-AzdEnvironmentValue { param($Name) }
@@ -32,7 +33,17 @@ function Get-AzdFunctionTarget {}
             param($Uri, $Method, $Headers, $Body, $ContentType, [switch] $SkipHttpErrorCheck,
                 $MaximumRetryCount, $MaximumRedirection)
             $fixture.Calls++
-            if ($Uri -cne 'https://fixture.invalid/api/test-notification-delivery' -or $Method -ne 'Post' -or
+            $expectedUri = 'https://fixture.invalid/api/test-notification-delivery'
+            $parsed = ConvertFrom-Json -InputObject $Body -AsHashtable
+            if ($options.ContainsKey('CorrelationReceiptPath')) {
+                $expectedUri += '/receipt-v1'
+                $audience = if ($routing.events.deviceRegistered.user.Count) { 'user' } else { 'admin' }
+                if ($parsed.expectedRoute.audience -cne $audience -or
+                    $parsed.expectedRoute.transport -cne $routing.events.deviceRegistered.$audience[0]) {
+                    throw 'Unexpected route binding.'
+                }
+            } elseif ($parsed.Contains('expectedRoute')) { throw 'Unexpected binding on the standard request.' }
+            if ($Uri -cne $expectedUri -or $Method -ne 'Post' -or
                 $Headers['x-functions-key'] -cne 'fixture-header' -or -not $SkipHttpErrorCheck -or
                 $MaximumRetryCount -ne 0 -or $MaximumRedirection -ne 0 -or $Body.Contains($fixture.Marker)) {
                 throw 'Unexpected synthetic request.'
@@ -44,6 +55,37 @@ function Get-AzdFunctionTarget {}
             if ($fixture.Replace) {
                 [IO.File]::Delete($path)
                 [IO.File]::WriteAllText($path, 'replacement')
+            }
+            if ($fixture.Scenario) {
+                $start = [Diagnostics.ProcessStartInfo]::new((Get-Command node -CommandType Application | Select-Object -First 1).Source)
+                $start.UseShellExecute = $false
+                $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
+                foreach ($arg in '--no-warnings', '--experimental-transform-types', $endpointFixture) {
+                    $start.ArgumentList.Add($arg)
+                }
+                foreach ($key in @($start.Environment.Keys)) {
+                    if ($key -notin 'PATH','HOME','TMP','TEMP','TMPDIR','SystemRoot','UV_THREADPOOL_SIZE') {
+                        $null = $start.Environment.Remove($key)
+                    }
+                }
+                $process = [Diagnostics.Process]::Start($start)
+                try {
+                    $stderr = $process.StandardError.ReadToEndAsync()
+                    $process.StandardInput.Write((@{
+                        scenario = $fixture.Scenario; path = ([uri]$Uri).AbsolutePath; body = $Body
+                    } | ConvertTo-Json -Compress))
+                    $process.StandardInput.Close()
+                    $wire = $process.StandardOutput.ReadToEnd()
+                    $process.WaitForExit()
+                    if ($process.ExitCode -ne 0 -or $stderr.Result) { throw 'Inert endpoint fixture failed.' }
+                } finally { $process.Dispose() }
+                $result = ConvertFrom-Json -InputObject $wire -AsHashtable
+                $fixture.Sends = $result.sends
+                $fixture.Reservations = $result.reservations
+                $fixture.Http = [int]$result.response.status
+                $fixture.Data = $result.response.jsonBody | ConvertTo-Json -Depth 8 -Compress
+                $fixture.HasCard = $result.response.jsonBody.Contains('testCard')
+                if ($fixture.HasCard) { $fixture.Marker = $result.response.jsonBody.testCard.marker }
             }
             if ($fixture.Timeout) { throw "untrusted-provider-detail $($fixture.Marker)" }
             return [pscustomobject]@{ StatusCode = $fixture.Http; Content = $fixture.Data }
@@ -173,6 +215,52 @@ function Get-AzdFunctionTarget {}
             $fixture.Writes.Count | Should -Be 0
         }
         ([Environment]::GetEnvironmentVariables().Values -join '').Contains($fixture.Marker) | Should -BeFalse
+    }
+
+    It 'connects the wrapper to the registered endpoint and prevents delivery on <_>' -ForEach @(
+        'fanout', 'swapToWebhook', 'swapToPersonal', 'email', 'none', 'old'
+    ) {
+        $fixture.Scenario = $_
+        if ($_ -eq 'swapToPersonal') { $routing.events.deviceRegistered = @{ user = @(); admin = @('teamsWebhook') } }
+        Invoke-Fixture
+        $fixture.Calls | Should -Be 1
+        $fixture.Error | Should -Match 'do not resend'
+        $fixture.Http | Should -Be $(if ($fixture.Scenario -eq 'old') { 404 } else { 424 })
+        $fixture.Reservations | Should -Be 0
+        $fixture.Sends | Should -Be 0
+        $fixture.HasCard | Should -BeFalse
+        [IO.File]::Exists($path) | Should -BeFalse
+    }
+
+    It 'connects the wrapper to one matching <_> route and preserves the real response semantics' -ForEach 'personal','workflow','uncertain' {
+        $fixture.Scenario = $_
+        if ($_ -eq 'workflow') {
+            $routing.events.deviceRegistered = @{ user = @(); admin = @('teamsWebhook') }
+            $payload.summary.routes[0] = @{ audience = 'admin'; transport = 'teamsWebhook' }
+        }
+        Invoke-Fixture
+        $fixture.Reservations | Should -Be 1
+        $fixture.Sends | Should -Be 1
+        if ($fixture.Scenario -eq 'uncertain') {
+            $fixture.Http | Should -Be 502
+            $fixture.Error | Should -Match 'requires review'
+            Assert-Receipt 'reviewRequired' 'acknowledged'
+        } else {
+            $fixture.Http | Should -Be 200
+            $fixture.Error | Should -BeNullOrEmpty
+            Assert-Receipt 'delivered' 'acknowledged'
+        }
+    }
+
+    It 'keeps the standard request on the original endpoint with its configured routes' {
+        $fixture.Scenario = 'standard'
+        $options.Remove('CorrelationReceiptPath')
+        Invoke-Fixture
+        $fixture.Error | Should -BeNullOrEmpty
+        $fixture.Calls | Should -Be 1
+        $fixture.Sends | Should -Be 2
+        $fixture.HasCard | Should -BeFalse
+        [IO.File]::Exists($path) | Should -BeFalse
     }
 
     It 'captures only the private allowlist on a single <_> acknowledgement' -ForEach 'teamsDm','teamsWebhook' {

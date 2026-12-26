@@ -229,3 +229,68 @@ describe("single-route synthetic card correlation", () => {
     expect(JSON.stringify([post.mock.calls, send.mock.calls])).not.toContain("Test marker");
   });
 });
+
+describe("bound Teams receipt endpoint", () => {
+  const now = new Date("2026-01-01T00:00:00Z");
+  const personal = { audience: "user", transport: "teamsDm" };
+  const workflow = { audience: "admin", transport: "teamsWebhook" };
+  const input = { eventType: "deviceRegistered", testUser: { id: environment.tenantId } };
+
+  function fixture(quiet = false) {
+    const history = new ProofHistory();
+    const reserve = vi.spyOn(history, "reserveDelivery");
+    const send = vi.fn(async () => {});
+    const fetcher = vi.fn(async () => new Response(null, { status: 202 }));
+    const post = vi.fn(async () => {});
+    const routing = loadRoutingConfig(JSON.stringify({
+      events: { ...emptyEvents, deviceRegistered: { user: ["teamsDm"], admin: ["teamsWebhook"] } },
+      ...(quiet && { quietHours: { start: 23, end: 6, timeZone: "UTC" } })
+    }));
+    const dependencies = {
+      graph: { ...graph, post }, bot: { sendToEntraUser: send }, history, logger,
+      routing, adminEmails: [], webhookUrl: "https://example.invalid/workflow", fetcher, environment
+    };
+    function expectNoAttempt(response: SyntheticDeliveryResponse, status: number) {
+      expect(response.status).toBe(status);
+      expect(response.jsonBody.success).toBe(false);
+      expect(response.jsonBody).not.toHaveProperty("testCard");
+      expect(reserve).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    }
+    return { dependencies, expectNoAttempt, reserve, send, fetcher };
+  }
+
+  it.each([
+    {}, { expectedRoute: null }, { expectedRoute: [personal] }, { expectedRoute: "teamsDm" },
+    { expectedRoute: { audience: "admin", transport: "teamsDm" } },
+    { expectedRoute: { audience: "user", transport: "email" } },
+    { expectedRoute: { ...personal, extra: true } }, { expectedRoute: { transport: "teamsWebhook" } }
+  ])("rejects absent or invalid expected routes before reservation (%#)", async (fields) => {
+    const { dependencies, expectNoAttempt } = fixture();
+    expectNoAttempt(await runSyntheticDeliveryProof({ ...input, ...fields }, dependencies, false, now, "receipt-v1"), 400);
+  });
+
+  it("refuses a receipt binding on the standard endpoint and when collection is active", async () => {
+    const { dependencies, expectNoAttempt } = fixture(true);
+    const request = { ...input, expectedRoute: workflow };
+    expectNoAttempt(await runSyntheticDeliveryProof(request, dependencies, false, now), 400);
+    expectNoAttempt(await runSyntheticDeliveryProof(request, dependencies, true, now, "receipt-v1"), 409);
+  });
+
+  it("never filters a fan-out down to the requested destination", async () => {
+    const { dependencies, expectNoAttempt } = fixture();
+    expectNoAttempt(await runSyntheticDeliveryProof({ ...input, expectedRoute: personal }, dependencies, false, now, "receipt-v1"), 424);
+  });
+
+  it("compares the actual selection after quiet hours and never substitutes another route", async () => {
+    const { dependencies, expectNoAttempt, reserve, send, fetcher } = fixture(true);
+    expectNoAttempt(await runSyntheticDeliveryProof({ ...input, expectedRoute: personal }, dependencies, false, now, "receipt-v1"), 424);
+    const result = await runSyntheticDeliveryProof({ ...input, expectedRoute: workflow }, dependencies, false, now, "receipt-v1");
+    expect(result.status).toBe(200);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+});

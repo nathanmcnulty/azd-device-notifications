@@ -68,6 +68,10 @@ The paused synthetic endpoint generates one opaque marker for a single Teams att
 
 For an independently authorized trial, keep collection paused in both azd and the Function App. Use the existing `scripts/Test-NotificationDelivery.ps1` inputs for the prepared recipient. Select exactly one `-EventType` with only `user/teamsDm` or only `admin/teamsWebhook` configured. Add `-CorrelationReceiptPath` with a fresh absolute local `.json` path in an existing owner-only directory outside source control. On Unix use directory mode `0700`. On Windows use a fixed local drive with access restricted to the current user. Avoid links, shared or synced folders and transcripts. The wrapper reserves the file before requesting delivery and refuses to overwrite an existing path. Omit this parameter to keep the usual summary without a receipt.
 
+Receipt mode uses only the Function-key-protected `POST /api/test-notification-delivery/receipt-v1` endpoint. The wrapper binds the expected audience and transport in `expectedRoute`. The Function checks the effective selection after routing and quiet hours, before reserving delivery. It must match exactly one requested Teams route. An empty selection, an extra destination or a swapped route prevents all delivery attempts. The request cannot select a subset or override routing.
+
+Use the matching wrapper and Function package together. Older deployments lack this endpoint. If it is unavailable or rejects the binding, stop and review the deployment and routing privately. There is no fallback to the standard endpoint. The ordinary validation and collection proof flow continues to use the original endpoint.
+
 The private JSON contains only `eventType`, `audience`, `transport`, `routeStatus`, `providerAcknowledgement`, `recipientReceipt` and `marker`. It contains no recipient identifiers, request body or provider diagnostics. A single-event receipt never records collection enablement proof.
 
 - HTTP 200 with a consistent `delivered` route records `acknowledged`. The transport returned successfully. Human receipt remains `unverified`.

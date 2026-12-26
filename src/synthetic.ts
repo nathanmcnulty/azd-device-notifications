@@ -1,15 +1,20 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { HttpFunctionOptions, InvocationContext } from "@azure/functions";
+import { readBoundedJsonObject } from "./http-body.js";
 import type { DeviceEvent, EventType } from "./domain.js";
-import { DeliveryDispatchError, dispatchEvent, type DeliveryDependencies, type TestCardAttempt } from "./delivery.js";
+import { DeliveryDispatchError, dispatchEvent, type DeliveryDependencies, type ExpectedTeamsRoute, type TestCardAttempt } from "./delivery.js";
 import { isValidGuid } from "./normalization.js";
 
 const eventTypes = new Set<EventType>(["deviceRegistered", "deviceEnrolled", "deviceNoncompliant"]);
 const emailPattern = /^[^@\s]+@[^@\s]+$/;
 const emptyGuid = "00000000-0000-0000-0000-000000000000";
 
+type SyntheticMode = "standard" | "receipt-v1";
+
 export interface SyntheticDeliveryInput {
   eventType?: unknown;
   testUser?: unknown;
+  expectedRoute?: unknown;
 }
 
 export interface SyntheticDeliveryResponse {
@@ -27,13 +32,32 @@ export async function runSyntheticDeliveryProof(
   input: SyntheticDeliveryInput,
   dependencies: DeliveryDependencies,
   collectionEnabled: boolean,
-  now = new Date()
+  now = new Date(),
+  mode: SyntheticMode = "standard"
 ): Promise<SyntheticDeliveryResponse> {
   if (collectionEnabled) {
     return { status: 409, jsonBody: { success: false, eventType: input.eventType, status: "refused", message: "Synthetic delivery proof is available only before collection is enabled." } };
   }
   if (typeof input.eventType !== "string" || !eventTypes.has(input.eventType as EventType)) {
     return { status: 400, jsonBody: { success: false, eventType: input.eventType, status: "invalid", message: "eventType must be deviceRegistered, deviceEnrolled, or deviceNoncompliant." } };
+  }
+
+  // Only the separately registered receipt endpoint can request this guard.
+  // The requested route is a constraint, never an instruction to deliver.
+  let expectedRoute: ExpectedTeamsRoute | undefined;
+  if (mode === "receipt-v1") {
+    const expected = input.expectedRoute;
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.keys(expected).length !== 2 || !("audience" in expected) || !("transport" in expected) ||
+        !((expected.audience === "user" && expected.transport === "teamsDm") ||
+          (expected.audience === "admin" && expected.transport === "teamsWebhook"))) {
+      return { status: 400, jsonBody: { success: false, status: "invalid", message: "One expected Teams route is required." } };
+    }
+    expectedRoute = expected.audience === "user"
+      ? { audience: "user", transport: "teamsDm" }
+      : { audience: "admin", transport: "teamsWebhook" };
+  } else if (mode !== "standard" || Object.hasOwn(input, "expectedRoute")) {
+    return { status: 400, jsonBody: { success: false, status: "invalid", message: "Use the receipt endpoint for a bound route." } };
   }
 
   let userId: string | undefined;
@@ -79,7 +103,7 @@ export async function runSyntheticDeliveryProof(
   }
 
   try {
-    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard);
+    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard, expectedRoute);
     const completedRoutes = summary.deliveredRoutes + summary.alreadyDeliveredRoutes;
     if (summary.suppressedReason || summary.selectedRoutes === 0 || summary.unavailableRoutes > 0 || completedRoutes !== summary.selectedRoutes) {
       return {
@@ -100,4 +124,23 @@ export async function runSyntheticDeliveryProof(
       }
     };
   }
+}
+
+// Keep the endpoint version and its mandatory route check together. A client
+// requesting correlation cannot fall back to the unbound multi-route handler.
+export function syntheticDeliveryEndpoint(
+  mode: SyntheticMode,
+  dependencies: (context: InvocationContext) => DeliveryDependencies,
+  collectionEnabled: boolean
+): HttpFunctionOptions {
+  return {
+    route: mode === "receipt-v1" ? "test-notification-delivery/receipt-v1" : "test-notification-delivery",
+    methods: ["POST"],
+    authLevel: "function",
+    handler: async (request, context) => {
+      const parsed = await readBoundedJsonObject(request);
+      if (parsed.response) return parsed.response;
+      return runSyntheticDeliveryProof(parsed.body, dependencies(context), collectionEnabled, new Date(), mode);
+    }
+  };
 }

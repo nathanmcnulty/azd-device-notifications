@@ -72,15 +72,24 @@ try {
     $hostKey = if ($keys.functionKeys.default) { [string]$keys.functionKeys.default } else { [string]$keys.masterKey }
     if (-not $hostKey) { throw 'The Function App did not return a usable host key.' }
     foreach ($type in $EventType) {
-        $body = @{
+        $endpoint = "$($env:AZURE_FUNCTION_APP_URL)/api/test-notification-delivery"
+        $request = @{
             eventType = $type
             testUser = @{ id = [string]$TestUserId; upn = $TestUserUpn; email = $TestUserEmail; displayName = 'Device notification test user' }
-        } | ConvertTo-Json -Depth 5 -Compress
+        }
+        if ($capture) {
+            $endpoint += '/receipt-v1'
+            $request.expectedRoute = @{
+                audience = if ($transport -ceq 'teamsDm') { 'user' } else { 'admin' }
+                transport = $transport
+            }
+        }
+        $body = $request | ConvertTo-Json -Depth 5 -Compress
         if ($capture -and (-not (Test-PrivateCorrelationFile $receipt) -or $receipt.Stream.Length -ne 0)) {
             throw 'The private receipt changed. No delivery request was made.'
         }
         try {
-            $response = Invoke-WebRequest -Method Post -Uri "$($env:AZURE_FUNCTION_APP_URL)/api/test-notification-delivery" `
+            $response = Invoke-WebRequest -Method Post -Uri $endpoint `
                 -Headers @{ 'x-functions-key' = $hostKey } -ContentType 'application/json' -Body $body -SkipHttpErrorCheck `
                 -MaximumRetryCount 0 -MaximumRedirection 0 -Verbose:$false -Debug:$false -ProgressAction SilentlyContinue
         } catch {

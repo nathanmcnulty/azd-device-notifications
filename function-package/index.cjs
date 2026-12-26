@@ -130095,7 +130095,7 @@ async function deliver(event, route, dependencies, testMarker) {
   });
   return true;
 }
-async function dispatchEvent(event, dependencies, startTestCard) {
+async function dispatchEvent(event, dependencies, startTestCard, expectedRoute) {
   const summary = {
     selectedRoutes: 0,
     deliveredRoutes: 0,
@@ -130122,6 +130122,9 @@ async function dispatchEvent(event, dependencies, startTestCard) {
   const failures = [];
   const envelope = normalizeDeviceNotification(event, dependencies.environment);
   const routes = routeEvent(event, dependencies.routing, dependencies.now);
+  if (expectedRoute && (routes.length !== 1 || routes[0].audience !== expectedRoute.audience || routes[0].transport !== expectedRoute.transport)) {
+    return { ...summary, suppressedReason: "expected Teams route not selected" };
+  }
   summary.selectedRoutes = routes.length;
   for (const route of routes) {
     const startedAt = Date.now();
@@ -168152,12 +168155,22 @@ function optionalString(value, name3, validator) {
   if (typeof value !== "string" || !validator(value)) throw new Error(`${name3} is invalid`);
   return value;
 }
-async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2, now = /* @__PURE__ */ new Date()) {
+async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2, now = /* @__PURE__ */ new Date(), mode = "standard") {
   if (collectionEnabled2) {
     return { status: 409, jsonBody: { success: false, eventType: input.eventType, status: "refused", message: "Synthetic delivery proof is available only before collection is enabled." } };
   }
   if (typeof input.eventType !== "string" || !eventTypes.has(input.eventType)) {
     return { status: 400, jsonBody: { success: false, eventType: input.eventType, status: "invalid", message: "eventType must be deviceRegistered, deviceEnrolled, or deviceNoncompliant." } };
+  }
+  let expectedRoute;
+  if (mode === "receipt-v1") {
+    const expected = input.expectedRoute;
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 2 || !("audience" in expected) || !("transport" in expected) || !(expected.audience === "user" && expected.transport === "teamsDm" || expected.audience === "admin" && expected.transport === "teamsWebhook")) {
+      return { status: 400, jsonBody: { success: false, status: "invalid", message: "One expected Teams route is required." } };
+    }
+    expectedRoute = expected.audience === "user" ? { audience: "user", transport: "teamsDm" } : { audience: "admin", transport: "teamsWebhook" };
+  } else if (mode !== "standard" || Object.hasOwn(input, "expectedRoute")) {
+    return { status: 400, jsonBody: { success: false, status: "invalid", message: "Use the receipt endpoint for a bound route." } };
   }
   let userId;
   let upn;
@@ -168197,7 +168210,7 @@ async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2
     };
   }
   try {
-    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard);
+    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard, expectedRoute);
     const completedRoutes = summary.deliveredRoutes + summary.alreadyDeliveredRoutes;
     if (summary.suppressedReason || summary.selectedRoutes === 0 || summary.unavailableRoutes > 0 || completedRoutes !== summary.selectedRoutes) {
       return {
@@ -168220,6 +168233,18 @@ async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2
       }
     };
   }
+}
+function syntheticDeliveryEndpoint(mode, dependencies, collectionEnabled2) {
+  return {
+    route: mode === "receipt-v1" ? "test-notification-delivery/receipt-v1" : "test-notification-delivery",
+    methods: ["POST"],
+    authLevel: "function",
+    handler: async (request, context3) => {
+      const parsed = await readBoundedJsonObject(request);
+      if (parsed.response) return parsed.response;
+      return runSyntheticDeliveryProof(parsed.body, dependencies(context3), collectionEnabled2, /* @__PURE__ */ new Date(), mode);
+    }
+  };
 }
 
 // index.ts
@@ -168306,23 +168331,16 @@ import_functions.app.http("teamsMessages", {
   authLevel: "anonymous",
   handler: (request) => bot.handle(request)
 });
-import_functions.app.http("testNotificationDelivery", {
-  route: "test-notification-delivery",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: async (request, context3) => {
-    const parsed = await readBoundedJsonObject(request);
-    if (parsed.response) return parsed.response;
-    return runSyntheticDeliveryProof(parsed.body, {
-      graph,
-      bot,
-      history: state4,
-      logger: logger31(context3),
-      routing,
-      adminEmails,
-      webhookUrl,
-      emailSenderUpn,
-      environment: notificationEnvironment
-    }, collectionEnabled);
-  }
+var syntheticDependencies = (context3) => ({
+  graph,
+  bot,
+  history: state4,
+  logger: logger31(context3),
+  routing,
+  adminEmails,
+  webhookUrl,
+  emailSenderUpn,
+  environment: notificationEnvironment
 });
+import_functions.app.http("testNotificationDelivery", syntheticDeliveryEndpoint("standard", syntheticDependencies, collectionEnabled));
+import_functions.app.http("testNotificationDeliveryReceiptV1", syntheticDeliveryEndpoint("receipt-v1", syntheticDependencies, collectionEnabled));
