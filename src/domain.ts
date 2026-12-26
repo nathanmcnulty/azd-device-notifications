@@ -86,18 +86,15 @@ export interface ConversationRepository {
 export class PermanentDeliveryError extends Error {}
 
 export class ProviderRequestError extends Error {
-  readonly code: string;
-  readonly statusCode?: number;
-  readonly operationId?: string;
-
   constructor(
-    readonly provider: "microsoftGraph" | "teamsWorkflow",
+    provider: ProviderRequestError["provider"],
     code: string,
     statusCode?: number,
     operationId?: string
   ) {
     const safeCode = /^[A-Za-z][A-Za-z0-9._-]{0,127}$/.test(code) ? code : "ProviderFailure";
     super(safeCode);
+    this.provider = provider;
     this.name = "ProviderRequestError";
     this.code = safeCode;
     this.statusCode = typeof statusCode === "number" && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
@@ -107,6 +104,11 @@ export class ProviderRequestError extends Error {
       ? operationId
       : undefined;
   }
+
+  readonly provider: "microsoftGraph" | "teamsWorkflow";
+  readonly code: string;
+  readonly statusCode?: number;
+  readonly operationId?: string;
 }
 
 export interface OutboxRepository {

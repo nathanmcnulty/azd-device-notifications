@@ -60,9 +60,9 @@ function Get-AzdFunctionTarget {}
                 $start = [Diagnostics.ProcessStartInfo]::new((Get-Command node -CommandType Application | Select-Object -First 1).Source)
                 $start.UseShellExecute = $false
                 $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
-                foreach ($arg in '--no-warnings', '--experimental-transform-types', $endpointFixture) {
-                    $start.ArgumentList.Add($arg)
-                }
+                # Run the real source via Node 26's built-in type stripping before npm ci.
+                $start.ArgumentList.Add('--no-warnings')
+                $start.ArgumentList.Add($endpointFixture)
                 foreach ($key in @($start.Environment.Keys)) {
                     if ($key -notin 'PATH','HOME','TMP','TEMP','TMPDIR','SystemRoot','UV_THREADPOOL_SIZE') {
                         $null = $start.Environment.Remove($key)

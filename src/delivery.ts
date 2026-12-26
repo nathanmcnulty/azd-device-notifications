@@ -57,9 +57,12 @@ export interface DeliverySummary {
 }
 
 export class DeliveryDispatchError extends AggregateError {
-  constructor(errors: Error[], message: string, readonly summary: DeliverySummary) {
+  constructor(errors: Error[], message: string, summary: DeliverySummary) {
     super(errors, message);
+    this.summary = summary;
   }
+
+  readonly summary: DeliverySummary;
 }
 
 export function validateDeliveryConfiguration(
