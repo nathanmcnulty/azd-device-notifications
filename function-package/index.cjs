@@ -129432,7 +129432,12 @@ function nextInstallation(row, change) {
     } else if (current.tenantId !== tenantId) return void 0;
   }
   if (change.action === "add") {
-    if (!matchesOwner(change.reference, ownerObjectId, tenantId) || change.reference.conversation.id !== conversationId || current && at <= current.latestAt) return void 0;
+    if (!matchesOwner(change.reference, ownerObjectId, tenantId) || change.reference.conversation.id !== conversationId) return void 0;
+    if (current?.active?.at === at) {
+      if (current.active.reference.conversation.id === conversationId) return void 0;
+      return { tenantId, latestAt: current.latestAt };
+    }
+    if (current && at <= current.latestAt) return void 0;
     return { tenantId, latestAt: at, active: { at, reference: change.reference } };
   }
   const active = current?.active;
@@ -129980,12 +129985,13 @@ function title(event) {
 function escapeHtml(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
-function shapeAdaptiveCard(event, audience, mentions = [], severity = event.severity) {
+function shapeAdaptiveCard(event, audience, mentions = [], severity = event.severity, testMarker) {
   const links = adminLinks(event);
   const facts = [
     { title: "Device", value: event.device.displayName ?? "Unknown device" },
     { title: "When", value: event.occurredAt },
     { title: "Severity", value: severity },
+    ...event.synthetic === true && testMarker ? [{ title: "Test marker", value: testMarker }] : [],
     ...event.complianceState ? [{ title: "Compliance", value: event.complianceState }] : [],
     ...event.gracePeriodExpirationDateTime ? [{ title: "Grace deadline", value: event.gracePeriodExpirationDateTime }] : []
   ];
@@ -130051,8 +130057,8 @@ function classifyDeliveryFailure(error) {
     evidence
   };
 }
-async function deliver(event, route, dependencies) {
-  const card = shapeAdaptiveCard(event, route.audience, route.transport === "teamsWebhook" ? dependencies.routing.adminMentions : [], route.severity);
+async function deliver(event, route, dependencies, testMarker) {
+  const card = shapeAdaptiveCard(event, route.audience, route.transport === "teamsWebhook" ? dependencies.routing.adminMentions : [], route.severity, testMarker);
   if (route.transport === "teamsDm") {
     if (route.audience !== "user" || !event.owner?.id) return false;
     await dependencies.bot.sendToEntraUser(event.owner.id, card);
@@ -130089,7 +130095,7 @@ async function deliver(event, route, dependencies) {
   });
   return true;
 }
-async function dispatchEvent(event, dependencies) {
+async function dispatchEvent(event, dependencies, startTestCard) {
   const summary = {
     selectedRoutes: 0,
     deliveredRoutes: 0,
@@ -130170,7 +130176,9 @@ async function dispatchEvent(event, dependencies) {
       reservationEtag = reservation.etag;
       reservationEtag = await dependencies.history.markDeliveryStarted(key, reservation.etag);
       sendStarted = true;
-      if (await deliver(event, route, dependencies)) {
+      const testCard = event.synthetic === true && routes.length === 1 && (route.transport === "teamsDm" || route.transport === "teamsWebhook") ? startTestCard?.() : void 0;
+      if (await deliver(event, route, dependencies, testCard?.marker)) {
+        if (testCard) testCard.providerAcknowledgement = "acknowledged";
         await dependencies.history.completeDelivery(key, reservationEtag, (dependencies.now ?? /* @__PURE__ */ new Date()).toISOString());
         reservationEtag = void 0;
         summary.deliveredRoutes++;
@@ -168180,16 +168188,24 @@ async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2
     actor: owner,
     ...input.eventType === "deviceNoncompliant" ? { previousComplianceState: "compliant", complianceState: "noncompliant" } : {}
   };
+  let testCard;
+  function startTestCard() {
+    return testCard ??= {
+      marker: (0, import_node_crypto10.randomBytes)(16).toString("hex"),
+      providerAcknowledgement: "unconfirmed",
+      recipientReceipt: "unverified"
+    };
+  }
   try {
-    const summary = await dispatchEvent(event, { ...dependencies, now });
+    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard);
     const completedRoutes = summary.deliveredRoutes + summary.alreadyDeliveredRoutes;
     if (summary.suppressedReason || summary.selectedRoutes === 0 || summary.unavailableRoutes > 0 || completedRoutes !== summary.selectedRoutes) {
       return {
         status: 424,
-        jsonBody: { success: false, eventType: input.eventType, status: "incomplete", message: "One or more selected delivery routes were unavailable or suppressed.", summary }
+        jsonBody: { success: false, eventType: input.eventType, status: "incomplete", message: "One or more selected delivery routes were unavailable or suppressed.", summary, ...testCard && { testCard } }
       };
     }
-    return { status: 200, jsonBody: { success: true, eventType: input.eventType, status: "succeeded", summary } };
+    return { status: 200, jsonBody: { success: true, eventType: input.eventType, status: "succeeded", summary, ...testCard && { testCard } } };
   } catch (error) {
     const summary = error instanceof DeliveryDispatchError ? error.summary : void 0;
     return {
@@ -168199,6 +168215,7 @@ async function runSyntheticDeliveryProof(input, dependencies, collectionEnabled2
         eventType: input.eventType,
         status: "failed",
         message: "Synthetic delivery failed. Review Function logs for the affected route.",
+        ...testCard && { testCard },
         ...summary ? { summary } : {}
       }
     };

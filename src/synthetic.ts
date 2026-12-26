@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DeviceEvent, EventType } from "./domain.js";
-import { DeliveryDispatchError, dispatchEvent, type DeliveryDependencies } from "./delivery.js";
+import { DeliveryDispatchError, dispatchEvent, type DeliveryDependencies, type TestCardAttempt } from "./delivery.js";
 import { isValidGuid } from "./normalization.js";
 
 const eventTypes = new Set<EventType>(["deviceRegistered", "deviceEnrolled", "deviceNoncompliant"]);
@@ -69,16 +69,25 @@ export async function runSyntheticDeliveryProof(
       : {})
   };
 
+  let testCard: TestCardAttempt | undefined;
+  function startTestCard(): TestCardAttempt {
+    return testCard ??= {
+      marker: randomBytes(16).toString("hex"),
+      providerAcknowledgement: "unconfirmed",
+      recipientReceipt: "unverified"
+    };
+  }
+
   try {
-    const summary = await dispatchEvent(event, { ...dependencies, now });
+    const summary = await dispatchEvent(event, { ...dependencies, now }, startTestCard);
     const completedRoutes = summary.deliveredRoutes + summary.alreadyDeliveredRoutes;
     if (summary.suppressedReason || summary.selectedRoutes === 0 || summary.unavailableRoutes > 0 || completedRoutes !== summary.selectedRoutes) {
       return {
         status: 424,
-        jsonBody: { success: false, eventType: input.eventType, status: "incomplete", message: "One or more selected delivery routes were unavailable or suppressed.", summary }
+        jsonBody: { success: false, eventType: input.eventType, status: "incomplete", message: "One or more selected delivery routes were unavailable or suppressed.", summary, ...(testCard && { testCard }) }
       };
     }
-    return { status: 200, jsonBody: { success: true, eventType: input.eventType, status: "succeeded", summary } };
+    return { status: 200, jsonBody: { success: true, eventType: input.eventType, status: "succeeded", summary, ...(testCard && { testCard }) } };
   } catch (error) {
     const summary = error instanceof DeliveryDispatchError ? error.summary : undefined;
     return {
@@ -86,6 +95,7 @@ export async function runSyntheticDeliveryProof(
       jsonBody: {
         success: false, eventType: input.eventType, status: "failed",
         message: "Synthetic delivery failed. Review Function logs for the affected route.",
+        ...(testCard && { testCard }),
         ...(summary ? { summary } : {})
       }
     };

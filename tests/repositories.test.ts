@@ -197,6 +197,31 @@ describe("conversation identity boundaries", () => {
     expect(await repo.getConversation(owner)).toMatchObject({ conversation: { id: "B" } });
   });
 
+  it("withholds routing when a simultaneous add wins a first-write collision", async () => {
+    const { state, repository } = conversationFixture();
+    const original = state.createEntity;
+    vi.spyOn(state, "createEntity").mockImplementationOnce(async row => {
+      await repository().applyInstallation(change("add", "B", 2));
+      return original(row);
+    });
+    await repository().applyInstallation(change("add", "A", 2));
+    expect(state.version).toBe(2);
+    expect(await repository().getConversation(owner)).toBeUndefined();
+  });
+
+  it("preserves a newer install when a simultaneous-add quarantine loses its ETag", async () => {
+    const { state, repository } = conversationFixture();
+    await repository().applyInstallation(change("add", "A", 2));
+    const original = state.updateEntity;
+    vi.spyOn(state, "updateEntity").mockImplementationOnce(async (...args) => {
+      await repository().applyInstallation(change("add", "C", 3));
+      return original(...args);
+    });
+    await repository().applyInstallation(change("add", "B", 2));
+    expect(state.version).toBe(2);
+    expect(await repository().getConversation(owner)).toMatchObject({ conversation: { id: "C" } });
+  });
+
   it("rechecks a concurrent first removal before creating an older reference", async () => {
     const { state, repository } = conversationFixture();
     const original = state.createEntity;

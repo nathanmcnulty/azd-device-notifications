@@ -63,8 +63,18 @@ export function nextInstallation(
   }
 
   if (change.action === "add") {
-    if (!matchesOwner(change.reference, ownerObjectId, tenantId) || change.reference.conversation.id !== conversationId ||
-      (current && at <= current.latestAt)) return undefined;
+    if (!matchesOwner(change.reference, ownerObjectId, tenantId) ||
+      change.reference.conversation.id !== conversationId) return undefined;
+
+    // Compare with the active add before checking the watermark. A later
+    // removal for another conversation may have advanced only the latter.
+    if (current?.active?.at === at) {
+      if (current.active.reference.conversation.id === conversationId) return undefined;
+      // Neither simultaneous add proves which route is current. Retain
+      // only the watermark so neither can restore routing by redelivery.
+      return { tenantId, latestAt: current.latestAt };
+    }
+    if (current && at <= current.latestAt) return undefined;
     return { tenantId, latestAt: at, active: { at, reference: change.reference } };
   }
 

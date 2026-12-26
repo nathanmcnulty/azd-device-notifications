@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { PermanentDeliveryError, type DeliveryReservation, type NotificationHistoryRepository } from "../src/domain.js";
 import { loadRoutingConfig } from "../src/routing.js";
-import { runSyntheticDeliveryProof } from "../src/synthetic.js";
+import type { DeliverySummary, TestCardAttempt } from "../src/delivery.js";
+import { runSyntheticDeliveryProof, type SyntheticDeliveryResponse } from "../src/synthetic.js";
 
 class ProofHistory implements NotificationHistoryRepository {
   private sequence = 0;
@@ -35,6 +36,7 @@ describe("synthetic delivery proof", () => {
     }, true);
     expect(response).toMatchObject({ status: 409, jsonBody: { success: false, eventType: "deviceRegistered", status: "refused" } });
     expect(fetcher).not.toHaveBeenCalled();
+    expect(response.jsonBody).not.toHaveProperty("testCard");
   });
 
   it("proves a selected route through the actual dispatcher", async () => {
@@ -62,6 +64,9 @@ describe("synthetic delivery proof", () => {
     const card = payload.attachments[0].content;
     expect(card.body[0].text).toBe("[TEST] Device registered");
     expect(card.actions).toEqual([]);
+    const observation: Observation = { card, transport: "teamsWebhook", source: "machine" };
+    expect(matchesOneWitness(response, [observation])).toBe(false);
+    expect(matchesOneWitness(response, [{ ...observation, source: "participant" }])).toBe(true);
   });
 
   it("returns non-success when a selected Teams route is unavailable", async () => {
@@ -93,7 +98,134 @@ describe("synthetic delivery proof", () => {
     }, {
       graph, bot: { async sendToEntraUser() {} }, history: new ProofHistory(), logger, routing, adminEmails: [], environment
     }, false);
+    expect(response.jsonBody).not.toHaveProperty("testCard");
     expect(response).toMatchObject({ status: 424, jsonBody: { success: false,
       summary: { selectedRoutes: 0, suppressedReason: "subject outside monitored scope" } } });
+  });
+});
+
+// Compare the independent, synthetic observer's card and route with the
+// sender result. A provider response or a machine capture is never a witness.
+type Observation = {
+  transport: "teamsDm" | "teamsWebhook";
+  source: "machine" | "participant";
+  card: { body: Array<{ facts?: Array<{ title: string; value: string }> }> };
+};
+
+function matchesOneWitness(sender: SyntheticDeliveryResponse, observations: Observation[]): boolean {
+  const result = sender.jsonBody;
+  const attempt = result.testCard as TestCardAttempt | undefined;
+  const summary = result.summary as DeliverySummary | undefined;
+  if (sender.status !== 200 || result.success !== true ||
+    !attempt || !/^[0-9a-f]{32}$/.test(attempt.marker) ||
+    attempt.providerAcknowledgement !== "acknowledged" || attempt.recipientReceipt !== "unverified" ||
+    summary?.selectedRoutes !== 1 || summary.deliveredRoutes !== 1 || summary.routes.length !== 1 ||
+    observations.length !== 1) return false;
+  const [route] = summary.routes;
+  const [observation] = observations;
+  if (route.status !== "delivered" || route.transport !== observation.transport ||
+    route.audience !== (observation.transport === "teamsDm" ? "user" : "admin") ||
+    observation.source !== "participant") return false;
+  const markers = observation.card.body.flatMap(block => block.facts ?? []).filter(fact => fact.title === "Test marker");
+  return markers.length === 1 && markers[0].value === attempt.marker;
+}
+
+function personalAttempt() {
+  const history = new ProofHistory();
+  const log = vi.fn();
+  const send = vi.fn(async (_owner: string, _card: unknown) => {});
+  const routing = loadRoutingConfig(JSON.stringify({
+    events: { ...emptyEvents, deviceRegistered: { user: ["teamsDm"], admin: [] } }
+  }));
+  const input = {
+    eventType: "deviceRegistered", testUser: { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" },
+    marker: "untrusted-marker", testCard: { recipientReceipt: "witnessed" }
+  };
+  const run = () => runSyntheticDeliveryProof(input, {
+    graph, bot: { sendToEntraUser: send }, history,
+    logger: { info: log, warn: log, error: log }, routing, adminEmails: [], environment
+  }, false);
+  return { run, history, send, log };
+}
+
+describe("single-route synthetic card correlation", () => {
+  it("keeps each marker private to the response and one card and checks a separate exact witness", async () => {
+    const { run, send, log } = personalAttempt();
+    const first = await run();
+    const second = await run();
+    expect(send).toHaveBeenCalledTimes(2);
+    const attempt = first.jsonBody.testCard as TestCardAttempt;
+    expect(attempt).toEqual({
+      marker: expect.stringMatching(/^[0-9a-f]{32}$/),
+      providerAcknowledgement: "acknowledged", recipientReceipt: "unverified"
+    });
+    expect((second.jsonBody.testCard as TestCardAttempt).marker).not.toBe(attempt.marker);
+    const card = send.mock.calls[0][1] as Observation["card"];
+    const observed: Observation = { transport: "teamsDm", source: "participant", card };
+    expect(JSON.stringify([first, card])).not.toMatch(/untrusted-marker|synthetic-|dddddddd|witnessed/);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(attempt.marker);
+    expect(JSON.stringify(first).split(attempt.marker)).toHaveLength(2);
+    expect(JSON.stringify(card).split(attempt.marker)).toHaveLength(2);
+    expect(matchesOneWitness(first, [])).toBe(false);
+    expect(matchesOneWitness(first, [{ ...observed, source: "machine" }])).toBe(false);
+    expect(matchesOneWitness(first, [observed])).toBe(true);
+    expect(matchesOneWitness(first, [observed, observed])).toBe(false);
+    expect(matchesOneWitness(first, [{ ...observed, transport: "teamsWebhook" }])).toBe(false);
+    expect(matchesOneWitness(second, [observed])).toBe(false);
+    expect(matchesOneWitness(first, [{ ...observed, card: { body: [] } }])).toBe(false);
+    expect(matchesOneWitness(first, [{ ...observed, card: { body: [...card.body, ...card.body] } }])).toBe(false);
+    const duplicate = structuredClone(first);
+    const summary = duplicate.jsonBody.summary as DeliverySummary;
+    summary.routes.push(summary.routes[0]);
+    expect(matchesOneWitness(duplicate, [observed])).toBe(false);
+    expect(attempt.recipientReceipt).toBe("unverified");
+  });
+
+  it.each(["transport", "history"])("keeps an uncertain %s outcome for review without a resend", async failure => {
+    const { run, history, send, log } = personalAttempt();
+    const error = new Error("private-activity-id");
+    if (failure === "transport") send.mockRejectedValueOnce(error);
+    else vi.spyOn(history, "completeDelivery").mockRejectedValueOnce(error);
+    const release = vi.spyOn(history, "releaseDelivery");
+    const response = await run();
+    expect(response).toMatchObject({
+      status: 502,
+      jsonBody: {
+        success: false,
+        testCard: {
+          providerAcknowledgement: failure === "history" ? "acknowledged" : "unconfirmed",
+          recipientReceipt: "unverified"
+        },
+        summary: { routes: [{ status: "reviewRequired" }] }
+      }
+    });
+    const card = send.mock.calls[0][1] as Observation["card"];
+    const marker = (response.jsonBody.testCard as TestCardAttempt).marker;
+    expect(JSON.stringify(card)).toContain(marker);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(marker);
+    expect(JSON.stringify([log.mock.calls, response])).not.toContain("private-activity-id");
+    expect(matchesOneWitness(response, [{ transport: "teamsDm", source: "participant", card }])).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("keeps email and mixed routes outside single-card correlation", async () => {
+    const post = vi.fn(async () => {});
+    const send = vi.fn(async () => {});
+    for (const user of [["email"], ["teamsDm", "email"]]) {
+      const response = await runSyntheticDeliveryProof({
+        eventType: "deviceRegistered",
+        testUser: { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", email: "fixture@example.invalid" }
+      }, {
+        graph: { ...graph, post }, bot: { sendToEntraUser: send }, history: new ProofHistory(), logger,
+        routing: loadRoutingConfig(JSON.stringify({ events: { ...emptyEvents, deviceRegistered: { user, admin: [] } } })),
+        adminEmails: [], emailSenderUpn: "sender@example.invalid", environment
+      }, false);
+      expect(response.status).toBe(200);
+      expect(response.jsonBody).not.toHaveProperty("testCard");
+    }
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([post.mock.calls, send.mock.calls])).not.toContain("Test marker");
   });
 });

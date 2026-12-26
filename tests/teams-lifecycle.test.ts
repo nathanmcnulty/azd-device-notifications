@@ -60,6 +60,14 @@ function fixture() {
       { audience: "user", transport: "teamsDm", status: id ? "delivered" : "reviewRequired" }
     ]);
     expect(sdk.sent.length - before).toBe(id ? 1 : 0);
+    const attempt = result.jsonBody.testCard as { marker: string };
+    expect(attempt).toEqual({
+      marker: expect.stringMatching(/^[0-9a-f]{32}$/),
+      providerAcknowledgement: id ? "acknowledged" : "unconfirmed",
+      recipientReceipt: "unverified"
+    });
+    expect(JSON.stringify([log.mock.calls, [...state.rows.values()], [...history.rows.values()]])).not.toContain(attempt.marker);
+    expect(JSON.stringify(sdk.sent.slice(before)).split(attempt.marker)).toHaveLength(id ? 2 : 1);
     if (id) {
       expect(sdk.sent.at(-1)).toMatchObject({
         conversationId: id, serviceUrl: "fixture-transport",
@@ -125,7 +133,6 @@ it("blocks stale adds across removal, reinstall and reuse of the same conversati
   await callback(A, "add", t3);
   await callback(A, "remove", t2);
   await callback(B, "add", t2);
-  await callback(B, "add", t3);
   await callback(A, "add", t3);
   await phase(A);
   await callback(A, "remove", t3);
@@ -163,5 +170,44 @@ it("compares UTC fractional seconds without rounding and accepts an SDK Date", a
   await callback(A, "add", "2026-01-01T00:00:01.0000001Z");
   await callback(B, "add", "2026-01-01T00:00:01.0000002+00:00");
   await callback(A, "add", "2026-01-01T00:00:01.0000001Z");
+  await phase(B);
+});
+
+it.each([[A, B], [B, A]])("withholds %s and %s added at the same instant until a newer add", async (first, second) => {
+  const { state, callback, phase } = fixture();
+  await callback(first, "add", t2);
+  await callback(first, "add", "2026-01-01T00:00:02.0000000+00:00");
+  expect(state.version).toBe(1);
+  await phase(first);
+
+  await callback(second, "add", t2);
+  expect(JSON.parse(state.rows.get(owner)!.value!)).toEqual({ tenantId: tenant, latestAt: installationTime(t2) });
+  await phase();
+  await callback(second, "add", t2);
+  await callback(first, "add", t2);
+  await callback(second, "remove", t2);
+  await callback(first, "add", t1);
+  await callback(first, undefined, t4, "message");
+  expect(state.version).toBe(2);
+  await phase();
+
+  await callback(first, "remove", t3);
+  await callback(second, "add", t3);
+  await phase();
+  await callback(second, "add", t4);
+  await callback(first, "add", t2);
+  await callback(second, "remove", t2);
+  await phase(second);
+  expect(state.version).toBe(4);
+});
+
+it("retains a later removal time when delayed evidence conflicts with the active add", async () => {
+  const { callback, phase } = fixture();
+  await callback(A, "add", t1);
+  await callback("unrelated", "remove", t3);
+  await callback(B, "add", t1);
+  await callback(B, "add", t2);
+  await phase();
+  await callback(B, "add", t4);
   await phase(B);
 });

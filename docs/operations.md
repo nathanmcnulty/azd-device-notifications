@@ -62,6 +62,12 @@ unchanged. Source adoption does not establish native delivery qualification.
 
 A complete default run tests `deviceRegistered`, `deviceEnrolled`, and `deviceNoncompliant`, then records `DEVICE_NOTIFICATION_DELIVERY_TESTED=true` plus a SHA-256 fingerprint of the exact routing and destinations. Testing only selected `-EventType` values is useful for diagnosis but does not record enablement proof.
 
+### Matching one synthetic Teams card
+
+When the paused synthetic endpoint attempts exactly one route and that route uses Teams, its response includes a `testCard.marker`. The corresponding personal or Workflow card carries one **Test marker** fact. The Function generates a fresh opaque value. It keeps the marker out of queue events, email, history and application logs. Mixed routes do not receive a marker. The existing PowerShell summary does not retain it.
+
+Check the sender response for exactly one successful route with the expected audience and transport. Match its marker privately against exactly one independently observed card in the intended destination. A Workflow capture establishes machine observation only. Record the approved participant's observation separately. The sender's `providerAcknowledgement` describes the transport return, and `recipientReceipt` remains `unverified` even when the route reports `delivered`. Missing, duplicate or conflicting observations and incomplete history require review. Do not resend to resolve an uncertain outcome.
+
 ### Teams Workflow
 
 Confirm every synthetic administrator event has a `Succeeded` Workflow run and a `[TEST]` card in the intended channel/chat. Function or Workflow HTTP success alone is insufficient.
