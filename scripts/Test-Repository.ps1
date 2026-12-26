@@ -110,6 +110,12 @@ if ($null -eq $testResult -or $testResult.TotalCount -le 0 -or $testResult.Resul
     throw 'Repository validation requires a nonempty Pester suite with every test passed.'
 }
 
+$nodeMajor = ([version]$toolchain.validation.testedNodeVersion).Major
+$nodeVersion = & node --version
+if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch "^v$nodeMajor\.\d+\.\d+$") {
+    throw "Repository validation requires Node.js $nodeMajor.x LTS. Found $nodeVersion."
+}
+
 $sourceRoot = Join-Path $repositoryRoot 'src'
 Invoke-CheckedCommand npm @('ci') $sourceRoot 'npm dependency installation'
 Invoke-CheckedCommand npm @('test') $sourceRoot 'Node tests'

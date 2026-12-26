@@ -37,7 +37,7 @@ const result = await build({
   entryPoints: [path.join(sourceRoot, 'index.ts')],
   bundle: true,
   platform: 'node',
-  target: 'node22',
+  target: 'node26',
   format: 'cjs',
   outfile: outputPath,
   external: ['@azure/functions-core'],

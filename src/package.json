@@ -19,13 +19,13 @@
     "@microsoft/teams.apps": "2.2.1"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": "26.x"
   },
   "overrides": {
     "uuid": "^11.1.1"
