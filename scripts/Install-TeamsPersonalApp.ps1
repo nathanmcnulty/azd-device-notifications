@@ -197,9 +197,19 @@ if ($catalogApps.Count -eq 1) {
 if ([string]$catalogApp.externalId -cne $env:AZURE_WORKLOAD_CLIENT_ID -or [string]$catalogApp.distributionMethod -cne 'organization') {
     throw 'The Teams catalog app does not match the expected workload identity and organization distribution method.'
 }
-Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID' ([string]$catalogApp.id)
-Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_CATALOG_OWNERSHIP' $catalogOwnership
-Set-TeamsBindings
+# A previous uncertain submission can only be reconciled against the
+# original catalog and package. Do not update either during reconciliation.
+$reconciling = $env:DEVICE_NOTIFICATION_TEAMS_INSTALL_OWNERSHIP -ceq 'create-pending'
+if ($reconciling) {
+    if ($env:DEVICE_NOTIFICATION_TEAMS_CATALOG_OWNERSHIP -cnotin @('created', 'adopted') -or
+        $env:DEVICE_NOTIFICATION_TEAMS_PACKAGE_VERSION -cne $packageVersionText -or -not $recordedPackageHashMatches) {
+        throw 'Reconcile the pending personal installation with the original catalog and package first.'
+    }
+} else {
+    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_CATALOG_APP_ID' ([string]$catalogApp.id)
+    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_CATALOG_OWNERSHIP' $catalogOwnership
+    Set-TeamsBindings
+}
 
 $definitions = @(Get-CatalogDefinitions ([string]$catalogApp.id))
 $newerDefinitions = @($definitions | Where-Object {
@@ -218,6 +228,8 @@ if ($desiredDefinition) {
     if ([string]$desiredDefinition.publishingState -cne 'published') {
         $desiredDefinition = Wait-CatalogDefinition ([string]$catalogApp.id) $packageVersionText
     }
+} elseif ($reconciling) {
+    throw 'The original catalog definition is missing. Reconcile the pending personal installation first.'
 } elseif ($catalogWasCreated) {
     $desiredDefinition = Wait-CatalogDefinition ([string]$catalogApp.id) $packageVersionText
 } else {
@@ -239,9 +251,11 @@ if ($desiredDefinition) {
     $desiredDefinition = Wait-CatalogDefinition ([string]$catalogApp.id) $packageVersionText
 }
 if (-not $desiredDefinition) { $desiredDefinition = Wait-CatalogDefinition ([string]$catalogApp.id) $packageVersionText }
-Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_VERSION' $packageVersionText
-Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_SHA256' $packageSha256
-Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_HASH_FORMAT' 'canonical-content-v1'
+if (-not $reconciling) {
+    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_VERSION' $packageVersionText
+    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_SHA256' $packageSha256
+    Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_PACKAGE_HASH_FORMAT' 'canonical-content-v1'
+}
 
 $catalogId = $catalogApp.id
 if ($catalogId -isnot [string] -or [string]::IsNullOrWhiteSpace($catalogId)) { throw 'Invalid Teams catalog app ID.' }
@@ -253,7 +267,7 @@ if ($recordedId -and ($null -eq $installation -or
     throw 'The recorded personal installation is missing or has changed. Preserving the existing receipt.'
 }
 
-$installationWasCreated = $false
+$submittedCreate = $false
 if ($null -ne $installation) {
     if ($recordedOwnership -ceq 'created' -and $recordedId) {
         $installOwnership = 'created'
@@ -265,7 +279,10 @@ if ($null -ne $installation) {
         throw 'The Teams app is already installed without a matching creation receipt. Rerun with -AdoptExisting only after verifying the installation.'
     }
 } else {
-    if ($recordedOwnership -and $recordedOwnership -cne 'create-pending') {
+    if ($recordedOwnership -ceq 'create-pending') {
+        throw 'Personal installation is pending. Empty inventory cannot confirm absence. Reconcile the original request before proceeding.'
+    }
+    if ($recordedOwnership) {
         throw 'The recorded personal installation is missing. Preserving the existing receipt.'
     }
     Set-TeamsBindings
@@ -291,7 +308,7 @@ if ($null -ne $installation) {
         # A pending intent, conflict or successful read is not proof of creation.
         if ($response -isnot [Net.Http.HttpResponseMessage]) { throw 'Personal installation creation was not confirmed.' }
         try {
-            if ($response.StatusCode -ne [Net.HttpStatusCode]::Created) { throw 'Personal installation creation was not confirmed.' }
+            $evidence = Get-TeamsPersonalCreateEvidence $response $encodedUserId
         } finally { $response.Dispose() }
         break
     }
@@ -301,13 +318,19 @@ if ($null -ne $installation) {
         if ($null -ne $installation) { break }
     }
     if ($null -eq $installation) { throw 'The personal Teams app installation was not visible after waiting for propagation.' }
-    $installationWasCreated = $true
-    $installOwnership = 'created'
+    if ($null -ne $evidence.Id -and -not [string]::Equals($evidence.Id, $installation.id, [StringComparison]::Ordinal)) {
+        throw 'Personal installation response identity conflicts with inventory. Reconcile the pending installation.'
+    }
+    $submittedCreate = $true
+    $installOwnership = if ($evidence.HasLocation) { 'created' } else { 'create-pending' }
 }
 
 $installationId = $installation.id
 $installationUri = "/v1.0/users/$encodedUserId/teamwork/installedApps/$([uri]::EscapeDataString($installationId))"
-if (-not $installationWasCreated -and $installation.teamsAppDefinition.version -cne $packageVersionText) {
+if (-not $submittedCreate -and $installation.teamsAppDefinition.version -cne $packageVersionText) {
+    if ($recordedOwnership -ceq 'create-pending') {
+        throw 'The pending installation version differs. Reconcile it before attempting an upgrade.'
+    }
     Invoke-MgGraphRequest -Method POST -Uri "$installationUri/upgrade" | Out-Null
 }
 for ($attempt = 1; $attempt -le 12; $attempt++) {
@@ -321,6 +344,10 @@ for ($attempt = 1; $attempt -le 12; $attempt++) {
         $current.teamsAppDefinition.version -ceq $packageVersionText) { break }
     if ($attempt -eq 12) { throw "The personal Teams app installation did not reach version '$packageVersionText'." }
     Start-Sleep -Seconds 5
+}
+if ($installOwnership -ceq 'create-pending') {
+    Write-Warning 'Personal installation and version verified. Creation identity is unproven. Ownership remains create-pending and cleanup is blocked. Independently verify the installation before using -AdoptExisting.'
+    return
 }
 Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_INSTALLATION_ID' $installationId
 Set-AzdEnvironmentValue 'DEVICE_NOTIFICATION_TEAMS_INSTALL_OWNERSHIP' $installOwnership

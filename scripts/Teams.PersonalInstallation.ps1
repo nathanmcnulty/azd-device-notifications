@@ -52,3 +52,55 @@ function Get-TeamsPersonalInstallation {
     } while ($uri)
     return $installation
 }
+
+# Graph v1.0 documents 201 with an empty body. Location is optional and
+# only identifies the created installation if it names this exact resource.
+function Get-TeamsPersonalCreateEvidence {
+    param([Net.Http.HttpResponseMessage] $Response, [string] $EncodedUserId)
+
+    $collection = "/v1.0/users/$EncodedUserId/teamwork/installedApps"
+    $endpoint = "https://graph.microsoft.com$collection"
+    $request = $Response.RequestMessage
+    if ($Response.StatusCode -ne [Net.HttpStatusCode]::Created -or
+        ($null -ne $request -and ($request.Method.Method -cne 'POST' -or
+            -not [string]::Equals($request.RequestUri.OriginalString, $endpoint, [StringComparison]::Ordinal)))) {
+        throw 'Personal installation creation was not confirmed.'
+    }
+    if ($Response.Content.ReadAsStream().ReadByte() -ne -1) {
+        throw 'Unexpected personal installation response body. Reconcile the pending installation.'
+    }
+
+    # Inspect raw values so malformed or repeated fields cannot look absent.
+    # Other identity headers can veto ownership but cannot establish it.
+    $reportedId = $null
+    $hasLocation = $false
+    foreach ($headers in @($Response.Headers, $Response.Content.Headers, $Response.TrailingHeaders)) {
+        foreach ($name in 'Location', 'Content-Location', 'OData-EntityId') {
+            if (-not $headers.NonValidated.Contains($name)) { continue }
+            $values = $headers.NonValidated[$name]
+            if ($values.Count -ne 1 -or ($name -eq 'Location' -and
+                    -not [object]::ReferenceEquals($headers, $Response.Headers))) {
+                throw 'Ambiguous personal installation response headers.'
+            }
+            $value = $values[0]
+            if ($value.StartsWith("$endpoint/", [StringComparison]::Ordinal)) {
+                $segment = $value.Substring($endpoint.Length + 1)
+            } elseif ($value.StartsWith("$collection/", [StringComparison]::Ordinal)) {
+                $segment = $value.Substring($collection.Length + 1)
+            } else {
+                throw 'Unscoped personal installation response identity.'
+            }
+            if ($segment -cnotmatch '\A(?:[A-Za-z0-9._~+=-]|%[A-Fa-f0-9]{2})+\z') {
+                throw 'Invalid personal installation response identity.'
+            }
+            $id = [uri]::UnescapeDataString($segment)
+            if ($id -in @('.', '..') -or $id -match '[\s\p{C}\uFFFD]' -or
+                ($null -ne $reportedId -and -not [string]::Equals($reportedId, $id, [StringComparison]::Ordinal))) {
+                throw 'Conflicting personal installation response identity.'
+            }
+            if ($name -eq 'Location') { $hasLocation = $true }
+            $reportedId = $id
+        }
+    }
+    return [pscustomobject]@{ Id = $reportedId; HasLocation = $hasLocation }
+}

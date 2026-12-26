@@ -55,6 +55,10 @@ Confirm every synthetic administrator event has a `Succeeded` Workflow run and a
 
 ### Teams personal message
 
+The [Graph personal install API](https://learn.microsoft.com/en-us/graph/api/userteamwork-post-installedapps?view=graph-rest-1.0) documents an empty HTTP 201 response. It does not promise a `Location` header. The installer verifies one installation, the exact recipient, catalog app, workload and requested version through inventory and direct readback. If the response supplies no `Location`, verification can succeed with a warning while ownership stays `create-pending`. A new `created` receipt requires a single scoped `Location` that agrees with the installation ID and all other identity evidence. A conflict or incomplete readback stops the run.
+
+After a lost response or unresolved create, keep the original azd environment and package. Empty inventory can reflect propagation delay. A pending rerun cannot resubmit, upgrade or authorize cleanup. Have the administrator independently reconcile the original request and verify the exact tenant, recipient, app, installation ID and version. Only then may they rerun the installer with the original inputs and `-AdoptExisting` to record a verified existing installation as `adopted`. Cleanup preserves it. If the installation is absent or evidence still conflicts, leave the receipts intact for administrator review. Never clear a pending receipt to retry or mark it `created` by hand.
+
 For the prepared test recipient:
 
 1. Confirm the approved app is installed in personal scope.
