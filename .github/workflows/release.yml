@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publish:
-        description: Publish from the selected signed version tag after approval
+        description: Publish from the selected protected annotated version tag
         required: true
         default: false
         type: boolean
@@ -116,7 +116,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: release
     permissions:
       contents: write
       attestations: read
