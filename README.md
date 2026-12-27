@@ -217,6 +217,10 @@ npm run bundle
 
 Continuous integration rebuilds `function-package/index.cjs` and rejects a change when the committed runtime does not exactly match the reviewed source. GitHub marks that reproducibly generated bundle as generated; Git whitespace checks are disabled only for this upstream-generated artifact and remain enforced for all handwritten files.
 
-Maintainers can use the manually dispatched **Build release artifacts** workflow to validate a prerelease and produce a deterministic Function ZIP, SHA-256 checksum manifest, SPDX 2.3 SBOM, and GitHub build-provenance attestations. To publish, dispatch with `publish: true` from a protected annotated version tag on the current default-branch commit. `.release/readiness.json` records whether the required personal Teams installation and recipient-visible delivery proof has been completed. Tenant setup and app installation remain administrator-owned.
+Push a new protected annotated version tag on the current default-branch commit
+to build, verify, and publish the deterministic release assets. Use manual
+dispatch on the default branch to preview artifacts. `.release/readiness.json`
+records the required personal Teams installation and recipient-visible delivery
+proof. Tenant setup and app installation remain administrator-owned.
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Do not put Workflow callback URLs, tenant identifiers, user or device details, or notification content in public issues.

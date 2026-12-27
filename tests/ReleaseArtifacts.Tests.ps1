@@ -61,12 +61,15 @@ Describe 'Release artifact generation' {
 }
 
 Describe 'Release publication workflow' {
-    It 'uses manual dispatch and checks the protected annotated tag and exact build assets' {
+    It 'publishes only on new protected tag pushes after verifying exact build assets' {
         $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot '.github/workflows/release.yml') -Raw
         $verifySource = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot 'scripts/Verify-ReleaseSource.sh') -Raw
-        $workflow | Should -Match 'on:\r?\n  workflow_dispatch:'
+        $workflow | Should -Match '(?s)on:\s+push:\s+tags:\s+- ''v\*''\s+workflow_dispatch:'
+        $workflow | Should -Match 'github.ref_protected && github.event.created && !github.event.deleted'
+        $workflow | Should -Match "!github.event.forced && github.ref_name != 'v1.0.0'"
+        $workflow | Should -Not -Match 'inputs\.publish'
         $workflow | Should -Not -Match '(?m)^\s+environment:'
-        $workflow | Should -Match "if: inputs\.publish && needs\.build\.outputs\.tag_sha != ''"
+        $workflow | Should -Match "if: github\.event_name == 'push' && needs\.build\.outputs\.tag_sha != ''"
         $workflow | Should -Match 'EXPECTED_TAG_SHA: \$\{\{ needs\.build\.outputs\.tag_sha \}\}'
         $workflow | Should -Match 'artifact-ids: \$\{\{ steps\.require_artifact\.outputs\.artifact_id \}\}'
         $workflow | Should -Match 'bash scripts/Verify-ReleaseAssets\.sh\r?\n\s+bash scripts/Verify-ReleaseSource\.sh'

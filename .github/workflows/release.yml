@@ -1,28 +1,32 @@
 name: Build release artifacts
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
         description: Semantic version, such as v1.0.0 or v1.1.0-rc.1
         required: true
         type: string
-      publish:
-        description: Publish from the selected protected annotated version tag
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: read
 
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-  RELEASE_VERSION: ${{ inputs.version }}
-  PUBLISH: ${{ inputs.publish }}
+  RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  PUBLISH: ${{ github.event_name == 'push' }}
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'nathanmcnulty/azd-device-notifications' &&
+      github.ref_protected && github.event.created && !github.event.deleted &&
+      !github.event.forced && github.ref_name != 'v1.0.0')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -106,13 +110,13 @@ jobs:
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ inputs.version }}
+          name: release-${{ env.RELEASE_VERSION }}
           path: release/*
           if-no-files-found: error
           retention-days: 14
 
   publish-release:
-    if: inputs.publish && needs.build.outputs.tag_sha != ''
+    if: github.event_name == 'push' && needs.build.outputs.tag_sha != ''
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
