@@ -93,6 +93,17 @@ jobs:
             > "release/$source"
           (cd release && sha256sum "$source" >> SHA256SUMS)
 
+      - name: Include the solution update notice when the template version matches
+        if: steps.verify_tag.outputs.tag_sha != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          notice="$(python3 scripts/solution_release.py --template-notice "${RELEASE_VERSION#v}" "$GITHUB_SHA")"
+          if [[ -n "$notice" ]]; then
+            printf '%s\n' "$notice" > release/azd-solution-update.json
+            (cd release && sha256sum azd-solution-update.json >> SHA256SUMS)
+          fi
+
       - name: Attest release assets
         if: steps.verify_tag.outputs.tag_sha != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4

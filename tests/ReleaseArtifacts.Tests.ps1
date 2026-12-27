@@ -85,4 +85,18 @@ Describe 'Release publication workflow' {
         $verifySource | Should -Match '\$\{EXPECTED_TAG_SHA-\$tag_sha\}" != "\$tag_sha"'
         $verifySource | Should -Not -Match '--method\s+POST'
     }
+
+    It 'includes template notices in the existing attested and checksummed release set' {
+        $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot '.github/workflows/release.yml') -Raw
+        $verifyAssets = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot 'scripts/Verify-ReleaseAssets.sh') -Raw
+        $noticeStep = $workflow.IndexOf('Include the solution update notice')
+        $attestStep = $workflow.IndexOf('Attest release assets')
+        $noticeStep | Should -BeGreaterThan 0
+        $attestStep | Should -BeGreaterThan $noticeStep
+        $workflow | Should -Match 'sha256sum azd-solution-update\.json >> SHA256SUMS'
+        $verifyAssets | Should -Match '--template-notice'
+        $verifyAssets | Should -Match 'cmp -- "\$notice_asset"'
+        $verifyAssets | Should -Match 'expected\+=\("\$notice_asset"\)'
+        $verifyAssets | Should -Match 'gh attestation verify "\$asset"'
+    }
 }

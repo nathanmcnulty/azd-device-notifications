@@ -219,7 +219,11 @@ Continuous integration rebuilds `function-package/index.cjs` and rejects a chang
 
 Push a new protected annotated version tag on the current default-branch commit
 to build, verify, and publish the deterministic release assets. Use manual
-dispatch on the default branch to preview artifacts. `.release/readiness.json`
+dispatch on the default branch to preview artifacts. A protected stable tag
+matching `metadata.template` in `azure.yaml` also publishes an attested
+`azd-solution-update.json` with the existing assets. See
+[local upgrades](docs/deployment.md#local-source-upgrades).
+`.release/readiness.json`
 records the required personal Teams installation and recipient-visible delivery
 proof. Tenant setup and app installation remain administrator-owned.
 

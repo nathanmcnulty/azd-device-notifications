@@ -168,6 +168,27 @@ The enablement script revalidates configuration, tenant context, and the proof f
 
 Finally, induce one approved Graph-backed test event of each enabled type and confirm detection, queueing, delivery, and history independently. Synthetic tests prove dispatch only; they do not prove Graph polling, timer execution, normalization, or ingestion delay.
 
+## Local source upgrades
+
+Use this workflow for projects initialized from the tagged repository or
+from its source archive. The Function ZIP is a runtime artifact. Keep the
+current project's `.azure/` and ownership state in place.
+
+Check out the exact target release in a separate trusted Git directory
+containing both tags. From your initialized project root, run its updater:
+
+```powershell
+../reviewed-device-notifications/scripts/Update-Solution.ps1 -Source ../reviewed-device-notifications -From v1.0.0 -To v1.1.0
+```
+
+Use the reviewed stable tag in place of the example target. The helper accepts the
+original `v1.0.0` source even though that release's `azure.yaml` declares
+`0.1.0`. It requires the original tagged commit and an unmodified manifest.
+Resolve conflicts, preview again, and repeat with `-Apply` when ready.
+Review configuration, permissions, release notes, and recipient-route proof
+before deploying separately. The local patch preserves environment and report
+files and runs no deployment hooks.
+
 ## Licensing and service ownership
 
 - An active Intune subscription is required; managed users and devices need licensing appropriate to their management scenario.
