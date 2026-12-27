@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adapted from the Verified ID and azd-reference signed tag verification contract.
+# Verify the protected annotated tag and its exact source commit.
 set -euo pipefail
 
 head_commit="$(git rev-parse --verify 'HEAD^{commit}')"
@@ -42,10 +42,10 @@ tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded_tag" |
   ')"
 gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" |
   jq -e --arg tag "$RELEASE_VERSION" --arg sha "$tag_sha" --arg commit "$GITHUB_SHA" '
-    .sha == $sha and .tag == $tag and .verification.verified == true and
+    .sha == $sha and .tag == $tag and
     .object.type == "commit" and .object.sha == $commit
   ' >/dev/null ||
-  { echo 'GitHub did not verify the exact signed annotated tag for this commit.' >&2; exit 1; }
+  { echo 'GitHub did not return the exact annotated tag for this commit.' >&2; exit 1; }
 
 if [[ "$(git rev-parse --verify "${GITHUB_REF}^{tag}")" != "$tag_sha" ||
       "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" != "$GITHUB_SHA" ||

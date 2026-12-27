@@ -32,7 +32,7 @@ The protected synthetic-delivery script retrieves a Function host key only while
 
 ## Current retention behavior
 
-Application Insights and Log Analytics are configured for 30 days. Native Entra audit availability depends on tenant licensing and current Microsoft service policy.
+The default deployment's Log Analytics workspace retains logs for 30 days. When you link an existing workspace, its owner manages the retention and access settings for new Insights telemetry. Native Entra audit availability depends on tenant licensing and current Microsoft service policy.
 
 Azure Table entities used for watermarks, snapshots, event fingerprints, Teams conversations, and delivery history do not currently have an application-enforced expiration policy. They remain until an administrator purges them or deletes the storage account. Do not assume a generic Storage lifecycle rule expires Table entities. Queue and poison-message behavior must also be included in the organization's operational retention review.
 

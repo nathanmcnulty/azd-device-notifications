@@ -3,6 +3,8 @@ targetScope = 'subscription'
 @minLength(1)
 param environmentName string
 param location string
+@description('Optional existing Log Analytics workspace resource ID for Application Insights.')
+param existingWorkspaceResourceId string = ''
 param tenantId string = tenant().tenantId
 param routingConfigBase64 string = ''
 param adminEmailRecipients string = ''
@@ -59,6 +61,7 @@ module resources 'resources.bicep' = {
   scope: resourceGroup
   params: {
     location: location
+    existingWorkspaceResourceId: existingWorkspaceResourceId
     namePrefix: take(replace(environmentName, '-', ''), 12)
     resourceToken: resourceToken
     environmentName: environmentName

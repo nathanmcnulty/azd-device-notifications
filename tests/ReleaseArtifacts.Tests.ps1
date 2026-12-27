@@ -61,17 +61,42 @@ Describe 'Release artifact generation' {
 }
 
 Describe 'Release publication workflow' {
-    It 'requires a pre-existing verified tag and retains the release environment gate' {
+    It 'publishes only on new protected tag pushes after verifying exact build assets' {
         $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot '.github/workflows/release.yml') -Raw
         $verifySource = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot 'scripts/Verify-ReleaseSource.sh') -Raw
-        $workflow | Should -Match 'environment: release'
+        $workflow | Should -Match '(?s)on:\s+push:\s+tags:\s+- ''v\*''\s+workflow_dispatch:'
+        $workflow | Should -Match 'github.ref_protected && github.event.created && !github.event.deleted'
+        $workflow | Should -Match "!github.event.forced && github.ref_name != 'v1.0.0'"
+        $workflow | Should -Not -Match 'inputs\.publish'
+        $workflow | Should -Not -Match '(?m)^\s+environment:'
+        $workflow | Should -Match "if: github\.event_name == 'push' && needs\.build\.outputs\.tag_sha != ''"
         $workflow | Should -Match 'EXPECTED_TAG_SHA: \$\{\{ needs\.build\.outputs\.tag_sha \}\}'
+        $workflow | Should -Match 'artifact-ids: \$\{\{ steps\.require_artifact\.outputs\.artifact_id \}\}'
+        $workflow | Should -Match 'bash scripts/Verify-ReleaseAssets\.sh\r?\n\s+bash scripts/Verify-ReleaseSource\.sh'
         $workflow | Should -Match '--verify-tag'
         $workflow | Should -Match 'release_args\+=\(--prerelease\)'
         $workflow | Should -Match 'release_args\+=\(--latest\)'
         $workflow | Should -Not -Match '--target|--method\s+POST'
-        $verifySource | Should -Match '\.verification\.verified == true'
+        $verifySource | Should -Not -Match '\.verification\b|git verify-tag'
+        $verifySource | Should -Match '\$GITHUB_REF_PROTECTED" != true'
+        $verifySource | Should -Match '/git/ref/heads/\$encoded_branch'
         $verifySource | Should -Match '\.object\.type == "tag"'
+        $verifySource | Should -Match '\.object\.type == "commit" and \.object\.sha == \$commit'
+        $verifySource | Should -Match '\$\{EXPECTED_TAG_SHA-\$tag_sha\}" != "\$tag_sha"'
         $verifySource | Should -Not -Match '--method\s+POST'
+    }
+
+    It 'includes template notices in the existing attested and checksummed release set' {
+        $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot '.github/workflows/release.yml') -Raw
+        $verifyAssets = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot 'scripts/Verify-ReleaseAssets.sh') -Raw
+        $noticeStep = $workflow.IndexOf('Include the solution update notice')
+        $attestStep = $workflow.IndexOf('Attest release assets')
+        $noticeStep | Should -BeGreaterThan 0
+        $attestStep | Should -BeGreaterThan $noticeStep
+        $workflow | Should -Match 'sha256sum azd-solution-update\.json >> SHA256SUMS'
+        $verifyAssets | Should -Match '--template-notice'
+        $verifyAssets | Should -Match 'cmp -- "\$notice_asset"'
+        $verifyAssets | Should -Match 'expected\+=\("\$notice_asset"\)'
+        $verifyAssets | Should -Match 'gh attestation verify "\$asset"'
     }
 }

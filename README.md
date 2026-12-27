@@ -54,10 +54,10 @@ Install-Module ExchangeOnlineManagement -Scope CurrentUser
 If you use personal Teams messages, install Microsoft Graph PowerShell authentication:
 
 ```powershell
-Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.0 -Scope CurrentUser
+Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.42.0 -Scope CurrentUser
 ```
 
-The personal Teams install and cleanup helpers import Microsoft.Graph.Authentication 2.41.0 explicitly. This administrator-side module is not part of the deployed Node.js Function package.
+The personal Teams install and cleanup helpers import Microsoft.Graph.Authentication 2.42.0 explicitly. This administrator-side module is not part of the deployed Node.js Function package.
 
 ### Administrator access
 
@@ -196,12 +196,12 @@ Use Node.js 26 LTS to test and rebuild the committed runtime. Run `nvm install` 
 
 The existing Linux Flex Consumption (FC1) app requests Node.js 26 through `functionAppConfig`. Azure manages the patch version. Check [Azure Functions language support](https://learn.microsoft.com/azure/azure-functions/supported-languages) and runtime availability in the target region before deployment. Offline package tests do not establish the deployed version or verify notification delivery.
 
-Local verification was run with PowerShell 7.6.6. The offline repository validator requires Pester 6.2.0 and Bicep 0.46.1, and imports Microsoft.Graph.Authentication 2.41.0 to verify the administrator helper's exact module selection. The selected versions and Graph package hash are recorded in [`toolchain.lock.json`](toolchain.lock.json).
+Local verification was run with PowerShell 7.6.6. The offline repository validator requires Pester 6.2.0 and Bicep 0.46.1, and imports Microsoft.Graph.Authentication 2.42.0 to verify the administrator helper's exact module selection. The selected versions and Graph package hash are recorded in [`toolchain.lock.json`](toolchain.lock.json).
 
 ```powershell
 Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
 Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser
-Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.0 -Scope CurrentUser
+Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.42.0 -Scope CurrentUser
 az bicep install --version v0.46.1
 ./scripts/Test-Repository.ps1
 ```
@@ -217,6 +217,14 @@ npm run bundle
 
 Continuous integration rebuilds `function-package/index.cjs` and rejects a change when the committed runtime does not exactly match the reviewed source. GitHub marks that reproducibly generated bundle as generated; Git whitespace checks are disabled only for this upstream-generated artifact and remain enforced for all handwritten files.
 
-Maintainers can use the manually dispatched **Build release artifacts** workflow to validate a prerelease and produce a deterministic Function ZIP, SHA-256 checksum manifest, SPDX 2.3 SBOM, and GitHub build-provenance attestations. Publishing additionally requires approval through the protected `release` environment. `.release/readiness.json` records whether the required personal Teams installation and recipient-visible delivery proof has been completed; the release workflow never grants app-installation permission or performs tenant setup.
+Push a new protected annotated version tag on the current default-branch commit
+to build, verify, and publish the deterministic release assets. Use manual
+dispatch on the default branch to preview artifacts. A protected stable tag
+matching `metadata.template` in `azure.yaml` also publishes an attested
+`azd-solution-update.json` with the existing assets. See
+[local upgrades](docs/deployment.md#local-source-upgrades).
+`.release/readiness.json`
+records the required personal Teams installation and recipient-visible delivery
+proof. Tenant setup and app installation remain administrator-owned.
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Do not put Workflow callback URLs, tenant identifiers, user or device details, or notification content in public issues.

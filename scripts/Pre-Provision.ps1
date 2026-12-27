@@ -12,6 +12,7 @@ foreach ($command in @('az', 'azd')) {
 }
 foreach ($name in @('AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID', 'AZURE_ENV_NAME')) { [void](Get-AzdEnvironmentValue $name) }
 Assert-AzdTenantContext
+& (Join-Path $PSScriptRoot 'Select-SharedWorkspace.ps1') -Environment $env:AZURE_ENV_NAME -ValidateSaved | Out-Null
 Initialize-AzdResourceGroupOwnership | Out-Null
 
 function Read-YesNo {

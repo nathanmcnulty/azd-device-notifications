@@ -27,12 +27,12 @@ Describe 'Pinned toolchain selections' {
         $script:Toolchain.azdBicepCompiler.banner | Should -Be 'Bicep CLI version 0.46.1 (545b338e2c)'
         $script:Toolchain.azdBicepCompiler.linuxX64BinarySha256 |
             Should -Be '3e011d629ea4311b7a7dd8f0040ab2b1a072ea4ff5d02cb75e0e55a9a6703fb9'
-        $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.version | Should -Be '2.41.0'
+        $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.version | Should -Be '2.42.0'
         $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.source | Should -Be 'PowerShell Gallery'
         $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.projectUrl |
             Should -Be 'https://github.com/microsoftgraph/msgraph-sdk-powershell'
         $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.packageSha256 |
-            Should -Be '42e8b7a8bba6afd1910510d8108c1871ee5d12c5a4818cc4c36ca406369a7afd'
+            Should -Be '25b730d422c9fd41e10543ed524794a16a501ad47d300dfbb8ea861c30f3b802'
         $script:Toolchain.administratorModules.'Microsoft.Graph.Authentication'.payloadFiles | Should -Be 58
     }
 
@@ -40,7 +40,7 @@ Describe 'Pinned toolchain selections' {
         foreach ($workflowPath in @('.github/workflows/validate.yml', '.github/workflows/release.yml')) {
             $workflow = Get-Content -LiteralPath (Join-Path $script:RepositoryRoot $workflowPath) -Raw
             $workflow | Should -Match 'Install-Module Pester -RequiredVersion 6\.2\.0'
-            $workflow | Should -Match 'Install-Module Microsoft\.Graph\.Authentication -RequiredVersion 2\.41\.0'
+            $workflow | Should -Match 'Install-Module Microsoft\.Graph\.Authentication -RequiredVersion 2\.42\.0'
             $workflow | Should -Match 'az bicep install --version v0\.46\.1'
             $workflow | Should -Not -Match 'Install-Module Pester -RequiredVersion 5\.7\.1'
         }
@@ -60,7 +60,7 @@ Describe 'Pinned toolchain selections' {
         }
 
         $loadedExactVersion = @(Get-Module -Name Microsoft.Graph.Authentication |
-            Where-Object Version -eq ([version]'2.41.0'))
+            Where-Object Version -eq ([version]'2.42.0'))
         $loadedExactVersion.Count | Should -Be 1
     }
 

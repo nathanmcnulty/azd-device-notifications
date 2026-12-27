@@ -546,10 +546,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@microsoft/signalr@10.0.11
+@microsoft/signalr@11.0.0
 Declared license: MIT
 
---- reviewed license override (source: https://github.com/dotnet/aspnetcore/blob/main/LICENSE.txt) ---
+--- LICENSE.txt ---
 The MIT License (MIT)
 
 Copyright (c) .NET Foundation and Contributors
@@ -575,7 +575,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@microsoft/teams.api@2.2.1
+@microsoft/teams.api@2.3.1
 Declared license: MIT
 
 --- reviewed license override (source: https://github.com/microsoft/teams.ts/blob/main/LICENSE) ---
@@ -602,7 +602,7 @@ MIT License
     SOFTWARE
 
 ================================================================================
-@microsoft/teams.apps@2.2.1
+@microsoft/teams.apps@2.3.1
 Declared license: MIT
 
 --- reviewed license override (source: https://github.com/microsoft/teams.ts/blob/main/LICENSE) ---
@@ -629,7 +629,7 @@ MIT License
     SOFTWARE
 
 ================================================================================
-@microsoft/teams.cards@2.2.1
+@microsoft/teams.cards@2.3.1
 Declared license: MIT
 
 --- reviewed license override (source: https://github.com/microsoft/teams.ts/blob/main/LICENSE) ---
@@ -656,7 +656,7 @@ MIT License
     SOFTWARE
 
 ================================================================================
-@microsoft/teams.common@2.2.1
+@microsoft/teams.common@2.3.1
 Declared license: MIT
 
 --- reviewed license override (source: https://github.com/microsoft/teams.ts/blob/main/LICENSE) ---
@@ -683,7 +683,7 @@ MIT License
     SOFTWARE
 
 ================================================================================
-@microsoft/teams.graph@2.2.1
+@microsoft/teams.graph@2.3.1
 Declared license: MIT
 
 --- reviewed license override (source: https://github.com/microsoft/teams.ts/blob/main/LICENSE) ---
@@ -2540,7 +2540,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 [MIT License](https://github.com/follow-redirects/follow-redirects/blob/master/LICENSE)
 
 ================================================================================
-form-data@4.0.6
+form-data@4.0.7
 Declared license: MIT
 
 --- License ---

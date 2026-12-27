@@ -26,11 +26,11 @@ const licenseOverrides = new Map([
     file: 'microsoft-signalr-MIT.txt',
     source: 'https://github.com/dotnet/aspnetcore/blob/main/LICENSE.txt',
   }],
-  ['@microsoft/teams.api@2.2.1', teamsSdkLicense],
-  ['@microsoft/teams.apps@2.2.1', teamsSdkLicense],
-  ['@microsoft/teams.cards@2.2.1', teamsSdkLicense],
-  ['@microsoft/teams.common@2.2.1', teamsSdkLicense],
-  ['@microsoft/teams.graph@2.2.1', teamsSdkLicense],
+  ['@microsoft/teams.api@2.3.1', teamsSdkLicense],
+  ['@microsoft/teams.apps@2.3.1', teamsSdkLicense],
+  ['@microsoft/teams.cards@2.3.1', teamsSdkLicense],
+  ['@microsoft/teams.common@2.3.1', teamsSdkLicense],
+  ['@microsoft/teams.graph@2.3.1', teamsSdkLicense],
 ]);
 
 const result = await build({

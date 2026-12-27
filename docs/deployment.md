@@ -11,7 +11,7 @@ $env:AZD_BICEP_TOOL_PATH = '<absolute-path-to-bicep-0.46.1>'
 & $env:AZD_BICEP_TOOL_PATH --version
 ```
 
-Email setup additionally requires the ExchangeOnlineManagement PowerShell module. Personal Teams app management requires Microsoft.Graph.Authentication 2.41.0; install the exact version with `Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.0 -Scope CurrentUser`. Administrators do not install Node.js or npm: the repository contains the ready-to-run Function package, including its application dependencies, and deployment performs no local or remote npm restore or source build.
+Email setup additionally requires the ExchangeOnlineManagement PowerShell module. Personal Teams app management requires Microsoft.Graph.Authentication 2.42.0; install the exact version with `Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.42.0 -Scope CurrentUser`. Administrators do not install Node.js or npm: the repository contains the ready-to-run Function package, including its application dependencies, and deployment performs no local or remote npm restore or source build.
 
 If an administrator Teams Workflow route will be selected, create **Post to a chat or channel when a webhook request is received** now, choose the intended destination, add a durable co-owner, and copy the callback URL. The first-run wizard requires and validates that credential before it enables the route.
 
@@ -70,6 +70,48 @@ azd init --environment my-device-review
 ```
 
 Choose a fresh environment name. When you later run `azd up` for an authorized review or test deployment, the tag's predeploy hook builds `function-package/device-notifications.zip` from the six checked-in Function files and submits it with remote build disabled. Offline verification on Linux found the same six file contents as the published asset, with regular-file mode `0644` in the hook ZIP. The [release ZIP generator fix](https://github.com/nathanmcnulty/azd-device-notifications/pull/83) applies to newly built release ZIPs from updated source.
+
+## Optional shared workspace for Application Insights
+
+Default deployments keep their own workspace, with the same name, retention,
+access settings and Function diagnostic export. Upgrading with both workspace
+values unset keeps that default. Give the two solutions distinct azd
+environment names so they have separate deployment resource groups.
+
+To link Application Insights to a shared workspace, choose an existing
+workspace in the same subscription and Azure region. Its resource group
+must be independently managed and outside every azd deployment group.
+After initializing and selecting the azd environment, list candidates,
+preview the exact ID, then save it only after review:
+
+```powershell
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment'
+$workspace = '<full workspace resource ID>'
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment' -ResourceId $workspace
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment' -ResourceId $workspace -Apply
+```
+
+`-Apply` saves `AZD_MONITOR_WORKSPACE_RESOURCE_ID` and
+`AZD_MONITOR_WORKSPACE_LOCATION` to the selected local azd environment.
+Provisioning verifies the saved values, then links only this solution's
+Application Insights component. A new shared-mode installation skips the
+separate Function diagnostic export and workspace creation. The workspace
+owner retains control of settings, access and deletion. Review the deployer's
+access to read and link the workspace, and the readers who can query its
+telemetry. Workspace-level access can expose data from multiple solutions.
+
+Sharing consolidates telemetry storage. Ingestion, retention, queries and
+any enabled exports still drive cost. Check expected data, residency,
+retention and billing with the workspace owner before using it. Delivery
+state and queue storage stay with each solution.
+
+Switching an existing installation changes where new Insights telemetry
+lands. Historical data stays where it was collected. Incremental provisioning
+leaves the old solution-owned workspace and its direct diagnostic export in
+place. Review both separately if you deliberately switch. To return to the
+standalone default, clear both values together and review the next
+provisioning run. Remove each solution separately and keep the shared
+workspace outside its deletion scope.
 
 ## 3. Confirm foundation readiness
 
@@ -167,6 +209,27 @@ Then start the interactive enablement review:
 The enablement script revalidates configuration, tenant context, and the proof fingerprint, then requires exact confirmation of the saved scope and enrollment backfill before it changes the Function App setting. It sets onboarding to `enabled-awaiting-live-event-validation`.
 
 Finally, induce one approved Graph-backed test event of each enabled type and confirm detection, queueing, delivery, and history independently. Synthetic tests prove dispatch only; they do not prove Graph polling, timer execution, normalization, or ingestion delay.
+
+## Local source upgrades
+
+Use this workflow for projects initialized from the tagged repository or
+from its source archive. The Function ZIP is a runtime artifact. Keep the
+current project's `.azure/` and ownership state in place.
+
+Check out the exact target release in a separate trusted Git directory
+containing both tags. From your initialized project root, run its updater:
+
+```powershell
+../reviewed-device-notifications/scripts/Update-Solution.ps1 -Source ../reviewed-device-notifications -From v1.0.0 -To v1.1.0
+```
+
+Use the reviewed stable tag in place of the example target. The helper accepts the
+original `v1.0.0` source even though that release's `azure.yaml` declares
+`0.1.0`. It requires the original tagged commit and an unmodified manifest.
+Resolve conflicts, preview again, and repeat with `-Apply` when ready.
+Review configuration, permissions, release notes, and recipient-route proof
+before deploying separately. The local patch preserves environment and report
+files and runs no deployment hooks.
 
 ## Licensing and service ownership
 

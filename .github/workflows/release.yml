@@ -1,28 +1,32 @@
 name: Build release artifacts
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
         description: Semantic version, such as v1.0.0 or v1.1.0-rc.1
         required: true
         type: string
-      publish:
-        description: Publish from the selected signed version tag after approval
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: read
 
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-  RELEASE_VERSION: ${{ inputs.version }}
-  PUBLISH: ${{ inputs.publish }}
+  RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  PUBLISH: ${{ github.event_name == 'push' }}
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'nathanmcnulty/azd-device-notifications' &&
+      github.ref_protected && github.event.created && !github.event.deleted &&
+      !github.event.forced && github.ref_name != 'v1.0.0')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -64,7 +68,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
           Install-Module Pester -RequiredVersion 6.2.0 -Force -Scope CurrentUser
-          Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.0 -Force -Scope CurrentUser
+          Install-Module Microsoft.Graph.Authentication -RequiredVersion 2.42.0 -Force -Scope CurrentUser
           az bicep install --version v0.46.1
 
       - name: Run offline repository validation
@@ -89,6 +93,17 @@ jobs:
             > "release/$source"
           (cd release && sha256sum "$source" >> SHA256SUMS)
 
+      - name: Include the solution update notice when the template version matches
+        if: steps.verify_tag.outputs.tag_sha != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          notice="$(python3 scripts/solution_release.py --template-notice "${RELEASE_VERSION#v}" "$GITHUB_SHA")"
+          if [[ -n "$notice" ]]; then
+            printf '%s\n' "$notice" > release/azd-solution-update.json
+            (cd release && sha256sum azd-solution-update.json >> SHA256SUMS)
+          fi
+
       - name: Attest release assets
         if: steps.verify_tag.outputs.tag_sha != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
@@ -106,17 +121,16 @@ jobs:
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ inputs.version }}
+          name: release-${{ env.RELEASE_VERSION }}
           path: release/*
           if-no-files-found: error
           retention-days: 14
 
   publish-release:
-    if: inputs.publish && needs.build.outputs.tag_sha != ''
+    if: github.event_name == 'push' && needs.build.outputs.tag_sha != ''
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: release
     permissions:
       contents: write
       attestations: read

@@ -205,13 +205,20 @@ If a delivery result has `AmbiguousDeliveryOutcome` or `OperatorReviewRequired`,
 
 ## Release evidence
 
-The manually dispatched **Build release artifacts** workflow runs the complete offline repository validation. Dispatch from the current default branch with the default `publish: false` to build the Function ZIP, `SHA256SUMS`, and SPDX 2.3 SBOM for inspection.
+For a build-only preview, dispatch **Build release artifacts** from the current
+default branch and supply a version. The workflow runs the offline repository
+checks and produces the Function ZIP, checksums, and SPDX 2.3 SBOM.
 
-For a future release, select a pre-existing signed annotated version tag as the dispatch ref and supply that exact name as `version`. The tag must point directly to the current default-branch commit. Confirm the authorized signer and the active ruleset that blocks version tag updates and deletions before dispatch. The workflow requires GitHub's protected-ref signal and verification of the signed tag object, then matches the object and commit to the checkout. It adds an archive of that exact commit and verifies provenance for all four assets against the release workflow, tag ref, and commit. Historical `v1.0.0` remains available under its original tag.
+To publish a future release, confirm the active version-tag ruleset blocks
+updates and deletion. Create and push a new annotated version tag on the
+current default-branch commit. The workflow matches the protected tag object
+and its direct target to the checkout, builds and attests the assets, then
+publishes after verifying the downloaded same-run artifact, checksums and
+provenance, and rechecking the exact tag and default-branch commit.
+For a transient failure, rerun the original tag workflow. Historical
+`v1.0.0` remains available under its original tag.
 
-With `publish: true`, the existing `release` environment must admit the selected version tag and grant its required reviewer approval. In an environment restricted to protected branches, use selected deployment branches and tags and add the approved version tags as **tag** rules while retaining required reviewers and other controls. After approval, the workflow verifies the downloaded assets and rechecks the original tag object and default-branch revision before publishing.
-
-Stable release generation is fail-closed while `.release/readiness.json` records outstanding evidence. Do not approve a stable release merely because synthetic dispatch succeeded: retain proof that the approved Teams app was installed in personal scope, the bot received its installation activity, and the intended user received the personal `[TEST]` messages. App approval and installation remain explicit administrator-owned prerequisites and are never automated by the release workflow.
+Stable release generation is fail-closed while `.release/readiness.json` records outstanding evidence. For a stable release, retain proof that the approved Teams app was installed in personal scope, the bot received its installation activity, and the intended user received the personal `[TEST]` messages. App approval and installation remain explicit administrator-owned prerequisites and are never automated by the release workflow.
 
 ## Teardown
 
