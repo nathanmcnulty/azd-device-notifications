@@ -1,6 +1,6 @@
 name: azd-device-notifications
 metadata:
-  template: azd-device-notifications@0.1.0
+  template: azd-device-notifications@1.1.0
 requiredVersions:
   azd: ">= 1.23.0"
 infra:

@@ -223,8 +223,9 @@ containing both tags. From your initialized project root, run its updater:
 ../reviewed-device-notifications/scripts/Update-Solution.ps1 -Source ../reviewed-device-notifications -From v1.0.0 -To v1.1.0
 ```
 
-Use the reviewed stable tag in place of the example target. The helper accepts the
-original `v1.0.0` source even though that release's `azure.yaml` declares
+The template declares `1.1.0` for the next release. Use the example target once
+that tag is published. The helper accepts the original `v1.0.0` source
+even though that release's `azure.yaml` declares
 `0.1.0`. It requires the original tagged commit and an unmodified manifest.
 Resolve conflicts, preview again, and repeat with `-Apply` when ready.
 Review configuration, permissions, release notes, and recipient-route proof
