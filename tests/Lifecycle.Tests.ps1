@@ -518,6 +518,26 @@ param routingConfigBase64 = ''
             }
             @($evaluatedRouting.monitoredUserIds).Count | Should -Be 1
 
+            $workspace = @($snapshot.predictedResources | Where-Object type -eq 'Microsoft.OperationalInsights/workspaces')
+            $workspace.Count | Should -Be 1
+            $workspace[0].properties.retentionInDays | Should -Be 30
+            $insights = @($snapshot.predictedResources | Where-Object type -eq 'Microsoft.Insights/components')
+            $insights.Count | Should -Be 1
+            $insights[0].properties.WorkspaceResourceId | Should -Be $workspace[0].id
+            @($snapshot.predictedResources | Where-Object type -eq 'Microsoft.Insights/diagnosticSettings').Count | Should -Be 1
+
+            $shared = "/subscriptions/$contextId/resourceGroups/foundation/providers/Microsoft.OperationalInsights/workspaces/shared"
+            [IO.File]::AppendAllText($fixture, [Environment]::NewLine + "param existingWorkspaceResourceId = '$shared'")
+            $sharedDiagnostics = @(& az bicep snapshot --file $fixture --subscription-id $contextId --tenant-id $contextId --location westus2 --mode Overwrite --only-show-errors 2>&1)
+            $LASTEXITCODE | Should -Be 0 -Because ($sharedDiagnostics -join [Environment]::NewLine)
+            $sharedSnapshot = Get-Content -LiteralPath $snapshotPath -Raw | ConvertFrom-Json -Depth 100
+            @($sharedSnapshot.predictedResources | Where-Object type -in @(
+                    'Microsoft.OperationalInsights/workspaces', 'Microsoft.Insights/diagnosticSettings')).Count | Should -Be 0
+            $sharedInsights = @($sharedSnapshot.predictedResources | Where-Object type -eq 'Microsoft.Insights/components')
+            $sharedInsights.Count | Should -Be 1
+            $sharedInsights[0].id | Should -Be $insights[0].id
+            $sharedInsights[0].properties.WorkspaceResourceId | Should -Be $shared
+
             foreach ($invalidRouting in @(
                     '{}',
                     '{"events":{}}',

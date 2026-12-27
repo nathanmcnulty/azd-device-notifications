@@ -71,6 +71,48 @@ azd init --environment my-device-review
 
 Choose a fresh environment name. When you later run `azd up` for an authorized review or test deployment, the tag's predeploy hook builds `function-package/device-notifications.zip` from the six checked-in Function files and submits it with remote build disabled. Offline verification on Linux found the same six file contents as the published asset, with regular-file mode `0644` in the hook ZIP. The [release ZIP generator fix](https://github.com/nathanmcnulty/azd-device-notifications/pull/83) applies to newly built release ZIPs from updated source.
 
+## Optional shared workspace for Application Insights
+
+Default deployments keep their own workspace, with the same name, retention,
+access settings and Function diagnostic export. Upgrading with both workspace
+values unset keeps that default. Give the two solutions distinct azd
+environment names so they have separate deployment resource groups.
+
+To link Application Insights to a shared workspace, choose an existing
+workspace in the same subscription and Azure region. Its resource group
+must be independently managed and outside every azd deployment group.
+After initializing and selecting the azd environment, list candidates,
+preview the exact ID, then save it only after review:
+
+```powershell
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment'
+$workspace = '<full workspace resource ID>'
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment' -ResourceId $workspace
+./scripts/Select-SharedWorkspace.ps1 -Environment 'my-environment' -ResourceId $workspace -Apply
+```
+
+`-Apply` saves `AZD_MONITOR_WORKSPACE_RESOURCE_ID` and
+`AZD_MONITOR_WORKSPACE_LOCATION` to the selected local azd environment.
+Provisioning verifies the saved values, then links only this solution's
+Application Insights component. A new shared-mode installation skips the
+separate Function diagnostic export and workspace creation. The workspace
+owner retains control of settings, access and deletion. Review the deployer's
+access to read and link the workspace, and the readers who can query its
+telemetry. Workspace-level access can expose data from multiple solutions.
+
+Sharing consolidates telemetry storage. Ingestion, retention, queries and
+any enabled exports still drive cost. Check expected data, residency,
+retention and billing with the workspace owner before using it. Delivery
+state and queue storage stay with each solution.
+
+Switching an existing installation changes where new Insights telemetry
+lands. Historical data stays where it was collected. Incremental provisioning
+leaves the old solution-owned workspace and its direct diagnostic export in
+place. Review both separately if you deliberately switch. To return to the
+standalone default, clear both values together and review the next
+provisioning run. Remove each solution separately and keep the shared
+workspace outside its deletion scope.
+
 ## 3. Confirm foundation readiness
 
 The initial deployment uploads the reviewed Function package already contained in the repository, with remote build disabled. It should report the Function App state and exact core Graph application-role assignments. When personal Teams messages are selected, it also creates `teams-app/device-notifications.zip`.
